@@ -3688,6 +3688,8 @@ func TestSafeSweepIdleStreams_RecoversFromPanic(t *testing.T) {
 	require.NotPanics(t, func() {
 		server.safeSweepIdleStreams(context.Background())
 	}, "safeSweepIdleStreams must recover panics so the janitor loop keeps running")
+}
+
 // TestAutoPromote_InsertFailureRollsBackTransaction verifies that when
 // tryAutoPromoteQueuedMessage pops a queued message but the subsequent
 // insert fails, the error propagates to the InTx callback, causing the
@@ -3816,6 +3818,7 @@ func TestAutoPromote_WakesRunLoopAfterPromotion(t *testing.T) {
 		chatHeartbeatInterval: time.Minute,
 		configCache:           newChatConfigCache(ctx, db, clock),
 		heartbeatRegistry:     make(map[uuid.UUID]*heartbeatEntry),
+		metrics:               chatloop.NopMetrics(),
 	}
 
 	// Block model resolution until the control subscriber fires the
@@ -3859,6 +3862,13 @@ func TestAutoPromote_WakesRunLoopAfterPromotion(t *testing.T) {
 			}, nil
 		},
 	)
+	// shouldPublishFinishedChatState re-reads the chat after the
+	// transaction to detect stale publishes.
+	db.EXPECT().GetChatByID(gomock.Any(), chatID).Return(database.Chat{
+		ID:      chatID,
+		OwnerID: ownerID,
+		Status:  database.ChatStatusPending,
+	}, nil)
 
 	// Subscribe BEFORE launching the goroutine to avoid a race
 	// where processChat publishes "running" before the subscription
@@ -3972,6 +3982,7 @@ func TestAutoPromote_InsertFailureSkipsStatusUpdate(t *testing.T) {
 		chatHeartbeatInterval: time.Minute,
 		configCache:           newChatConfigCache(ctx, db, clock),
 		heartbeatRegistry:     make(map[uuid.UUID]*heartbeatEntry),
+		metrics:               chatloop.NopMetrics(),
 	}
 
 	// Block model resolution until the control subscriber fires.

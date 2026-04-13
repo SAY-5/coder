@@ -4756,7 +4756,6 @@ type finishActiveChatResult struct {
 
 func (p *Server) finishActiveChat(
 	ctx context.Context,
-	logger slog.Logger,
 	chat database.Chat,
 	status database.ChatStatus,
 	lastError string,
@@ -4961,7 +4960,7 @@ func (p *Server) processChat(ctx context.Context, chat database.Chat) {
 		// races with the promote endpoint (which also sets status to
 		// pending). We use a transaction with FOR UPDATE to ensure we
 		// don't overwrite a status change made by another caller.
-		finishResult, err := p.finishActiveChat(cleanupCtx, logger, chat, status, lastError)
+		finishResult, err := p.finishActiveChat(cleanupCtx, chat, status, lastError)
 		if errors.Is(err, errChatTakenByOtherWorker) {
 			// Another worker owns this chat now — skip all
 			// post-TX side effects (status publish, pubsub,
