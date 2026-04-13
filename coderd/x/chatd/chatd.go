@@ -4687,9 +4687,7 @@ func (p *Server) tryAutoPromoteQueuedMessage(
 	).withCreatedBy(chat.OwnerID))
 	msgs, err := insertChatMessageWithStore(ctx, tx, msgParams)
 	if err != nil {
-		logger.Error(ctx, "failed to promote queued message",
-			slog.F("queued_message_id", nextQueued.ID), slog.Error(err))
-		return nil, nil, false, nil
+		return nil, nil, false, xerrors.Errorf("promote queued message: %w", err)
 	}
 	msg := msgs[0]
 
@@ -4795,7 +4793,7 @@ func (p *Server) finishActiveChat(
 			var promoteErr error
 			result.promotedMessage, result.remainingQueuedMessages, result.shouldPublishQueueUpdate, promoteErr = p.tryAutoPromoteQueuedMessage(ctx, tx, latestChat)
 			if promoteErr != nil {
-				logger.Error(ctx, "failed to auto-promote queued message", slog.Error(promoteErr))
+				return xerrors.Errorf("auto-promote queued message: %w", promoteErr)
 			} else if result.promotedMessage != nil {
 				status = database.ChatStatusPending
 			}
@@ -4990,6 +4988,15 @@ func (p *Server) processChat(ctx context.Context, chat database.Chat) {
 			p.publishChatStreamNotify(chat.ID, coderdpubsub.ChatStreamNotifyMessage{
 				QueueUpdate: true,
 			})
+		}
+
+		// Wake the run loop immediately when auto-promote
+		// transitioned the chat to pending, matching every
+		// other pending-transition path (CreateChat,
+		// SendMessage, EditMessage, PromoteQueued,
+		// SubmitToolResults).
+		if status == database.ChatStatusPending {
+			p.signalWake()
 		}
 
 		if p.shouldPublishFinishedChatState(cleanupCtx, logger, finishResult.updatedChat) {
