@@ -17,6 +17,7 @@ import {
 	TooltipTrigger,
 } from "#/components/Tooltip/Tooltip";
 import { cn } from "#/utils/cn";
+import { decodeInlineTextAttachment } from "../../utils/fetchTextAttachment";
 import {
 	ConversationItem,
 	Message,
@@ -28,6 +29,18 @@ import {
 import { WebSearchSources } from "../ChatElements/tools";
 import { ImageLightbox } from "../ImageLightbox";
 import { TextPreviewDialog } from "../TextPreviewDialog";
+import {
+	AttachmentPreviewFrame,
+	type FileAttachmentBlock,
+	FileCard,
+	getAttachmentHref,
+	getAttachmentName,
+	ImageAttachmentButton,
+	InlineTextAttachmentButton,
+	isTextAttachmentMediaType,
+	type PreviewTextAttachment,
+	TextAttachmentButton,
+} from "./AttachmentBlocks";
 import { deriveMessageDisplayState } from "./messageHelpers";
 import { getEditableUserMessagePayload } from "./messageParsing";
 import { useSmoothStreamingText } from "./SmoothText";
@@ -37,7 +50,7 @@ import type {
 	ParsedMessageEntry,
 	RenderBlock,
 } from "./types";
-import { FileBlock, UserMessageContent } from "./UserMessageContent";
+import { UserMessageContent } from "./UserMessageContent";
 
 const getChatMessageTextContent = (
 	content: readonly TypesGen.ChatMessagePart[] | undefined,
@@ -117,6 +130,62 @@ const SmoothedResponse = memo<{
 	);
 });
 
+const FileBlock: FC<{
+	block: FileAttachmentBlock;
+	onImageClick?: (src: string) => void;
+	onTextFileClick?: (attachment: PreviewTextAttachment) => void;
+}> = ({ block, onImageClick, onTextFileClick }) => {
+	const href = getAttachmentHref(block);
+	const displayName = getAttachmentName(block);
+
+	if (isTextAttachmentMediaType(block.media_type)) {
+		if (block.file_id) {
+			return (
+				<TextAttachmentButton
+					fileId={block.file_id}
+					fileName={displayName}
+					frameHref={href}
+					onPreview={onTextFileClick}
+					showStatus
+				/>
+			);
+		}
+		if (block.data == null) {
+			return null;
+		}
+		return (
+			<AttachmentPreviewFrame href={href} fileName={displayName}>
+				<InlineTextAttachmentButton
+					content={decodeInlineTextAttachment(block.data)}
+					fileName={displayName}
+					onPreview={onTextFileClick}
+				/>
+			</AttachmentPreviewFrame>
+		);
+	}
+
+	if (block.media_type.startsWith("image/")) {
+		if (!href) {
+			return null;
+		}
+		return (
+			<AttachmentPreviewFrame href={href} fileName={displayName}>
+				<ImageAttachmentButton
+					src={href}
+					ariaLabel={`View ${displayName}`}
+					onClick={onImageClick}
+				/>
+			</AttachmentPreviewFrame>
+		);
+	}
+
+	if (!href) {
+		return null;
+	}
+
+	return <FileCard block={block} href={href} />;
+};
+
 // Shared block renderer used by both ChatMessageItem (historical
 // messages) and StreamingOutput (live stream). Encapsulates the
 // response / thinking / tool / file / sources switch so both
@@ -133,7 +202,7 @@ export const BlockList: FC<{
 	subagentStatusOverrides?: Map<string, TypesGen.ChatStatus>;
 	mcpServers?: readonly TypesGen.MCPServerConfig[];
 	onImageClick?: (src: string) => void;
-	onTextFileClick?: (content: string) => void;
+	onTextFileClick?: (attachment: PreviewTextAttachment) => void;
 	onImplementPlan?: () => Promise<void> | void;
 	onSendAskUserQuestionResponse?: (message: string) => Promise<void> | void;
 	isChatCompleted?: boolean;
@@ -385,7 +454,8 @@ const ChatMessageItem = memo<{
 	}) => {
 		const isUser = message.role === "user";
 		const [previewImage, setPreviewImage] = useState<string | null>(null);
-		const [previewText, setPreviewText] = useState<string | null>(null);
+		const [previewText, setPreviewText] =
+			useState<PreviewTextAttachment | null>(null);
 		const displayState = deriveMessageDisplayState({
 			message,
 			parsed,
@@ -508,7 +578,8 @@ const ChatMessageItem = memo<{
 				)}
 				{previewText !== null && (
 					<TextPreviewDialog
-						content={previewText}
+						content={previewText.content}
+						fileName={previewText.fileName}
 						onClose={() => setPreviewText(null)}
 					/>
 				)}

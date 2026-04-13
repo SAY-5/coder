@@ -30,6 +30,24 @@ export function decodeInlineTextAttachment(content: string): string {
 }
 
 /**
+ * Encodes UTF-8 text as base64. Inverse of decodeInlineTextAttachment.
+ */
+export function encodeInlineTextAttachment(text: string): string {
+	const bytes = new TextEncoder().encode(text);
+	return btoa(String.fromCharCode(...bytes));
+}
+
+export class FetchTextAttachmentError extends Error {
+	readonly status: number;
+
+	constructor(status: number) {
+		super(`Failed to fetch file (${status})`);
+		this.name = "FetchTextAttachmentError";
+		this.status = status;
+	}
+}
+
+/**
  * Fetches the text content of a chat file attachment by its ID.
  */
 export async function fetchTextAttachmentContent(
@@ -40,7 +58,7 @@ export async function fetchTextAttachmentContent(
 		signal,
 	});
 	if (!response.ok) {
-		throw new Error("Failed to fetch file");
+		throw new FetchTextAttachmentError(response.status);
 	}
 	return response.text();
 }

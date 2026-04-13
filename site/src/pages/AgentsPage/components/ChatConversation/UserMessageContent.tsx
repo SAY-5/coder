@@ -1,145 +1,85 @@
-import { FileTextIcon } from "lucide-react";
-import { type FC, Fragment, useEffect, useRef, useState } from "react";
+import { type FC, Fragment, useState } from "react";
 import { cn } from "#/utils/cn";
-import {
-	decodeInlineTextAttachment,
-	fetchTextAttachmentContent,
-	formatTextAttachmentPreview,
-} from "../../utils/fetchTextAttachment";
-import { ImageThumbnail } from "../AgentChatInput";
+import { decodeInlineTextAttachment } from "../../utils/fetchTextAttachment";
 import { Message, MessageContent } from "../ChatElements";
 import { FileReferenceChip } from "../ChatMessageInput/FileReferenceNode";
+import {
+	getAttachmentHref,
+	getAttachmentName,
+	ImageAttachmentButton,
+	InlineTextAttachmentButton,
+	type PreviewTextAttachment,
+	TextAttachmentButton,
+} from "./AttachmentBlocks";
 import type {
 	MessageDisplayState,
 	UserFileRenderBlock,
 	UserInlineRenderBlock,
 } from "./messageHelpers";
 
-const InlineTextAttachmentButton: FC<{
+/**
+ * Inline text attachments ship with their full content embedded in the
+ * message, but we still render the familiar "Pasted text" placeholder until
+ * the user opens the preview so short-and-long attachments share a stable
+ * visual height and the initial render doesn't leak the contents.
+ */
+const InlineTextDataAttachmentButton: FC<{
 	content: string;
-	onPreview?: (content: string) => void;
-	isPlaceholder?: boolean;
-}> = ({ content, onPreview, isPlaceholder }) => {
-	return (
-		<button
-			type="button"
-			aria-label="View text attachment"
-			className="inline-flex h-16 max-w-sm items-center gap-2 rounded-md border-0 bg-surface-tertiary px-3 py-2 text-left transition-colors hover:bg-surface-quaternary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-content-link"
-			onClick={(event) => {
-				event.stopPropagation();
-				onPreview?.(content);
-			}}
-		>
-			<FileTextIcon className="size-icon-sm shrink-0 text-content-secondary" />
-			<span
-				className={cn(
-					"line-clamp-2 min-w-0 text-content-secondary",
-					isPlaceholder ? "text-sm" : "font-mono text-xs",
-				)}
-			>
-				{isPlaceholder ? content : formatTextAttachmentPreview(content)}
-			</span>
-		</button>
-	);
-};
-
-const TextAttachmentButton: FC<{
-	fileId: string;
-	onPreview?: (content: string) => void;
-}> = ({ fileId, onPreview }) => {
-	const [content, setContent] = useState<string | null>(null);
-	const controllerRef = useRef<AbortController | null>(null);
-
-	useEffect(() => {
-		return () => controllerRef.current?.abort();
-	}, []);
-
+	fileName?: string;
+	onPreview?: (attachment: PreviewTextAttachment) => void;
+}> = ({ content, fileName, onPreview }) => {
+	const [revealed, setRevealed] = useState(false);
 	return (
 		<InlineTextAttachmentButton
-			content={content ?? "Pasted text"}
-			isPlaceholder={content === null}
-			onPreview={async () => {
-				if (content !== null) {
-					onPreview?.(content);
-					return;
-				}
-
-				controllerRef.current?.abort();
-				const controller = new AbortController();
-				controllerRef.current = controller;
-
-				let fetchedContent: string;
-				try {
-					fetchedContent = await fetchTextAttachmentContent(
-						fileId,
-						controller.signal,
-					);
-				} catch (error) {
-					if (controllerRef.current === controller) {
-						controllerRef.current = null;
-					}
-					if (error instanceof Error && error.name === "AbortError") {
-						return;
-					}
-					console.error("Failed to load text attachment:", error);
-					return;
-				}
-
-				if (controllerRef.current === controller) {
-					controllerRef.current = null;
-				}
-				setContent(fetchedContent);
-				onPreview?.(fetchedContent);
+			content={revealed ? content : "Pasted text"}
+			fileName={fileName}
+			isPlaceholder={!revealed}
+			onPreview={() => {
+				setRevealed(true);
+				onPreview?.({ content, fileName });
 			}}
 		/>
 	);
 };
 
-export const FileBlock: FC<{
+const FileBlock: FC<{
 	block: UserFileRenderBlock;
 	onImageClick?: (src: string) => void;
-	onTextFileClick?: (content: string) => void;
+	onTextFileClick?: (attachment: PreviewTextAttachment) => void;
 }> = ({ block, onImageClick, onTextFileClick }) => {
+	const src = getAttachmentHref(block);
+	const displayName = getAttachmentName(block);
+
 	if (block.media_type === "text/plain") {
 		if (block.file_id) {
 			return (
 				<TextAttachmentButton
 					fileId={block.file_id}
+					fileName={displayName}
 					onPreview={onTextFileClick}
 				/>
 			);
 		}
 		if (block.data != null) {
 			return (
-				<InlineTextAttachmentButton
+				<InlineTextDataAttachmentButton
 					content={decodeInlineTextAttachment(block.data)}
+					fileName={displayName}
 					onPreview={onTextFileClick}
 				/>
 			);
 		}
 	}
-	if (!block.media_type.startsWith("image/")) {
+	if (!block.media_type.startsWith("image/") || !src) {
 		return null;
 	}
-	const src = block.file_id
-		? `/api/experimental/chats/files/${block.file_id}`
-		: `data:${block.media_type};base64,${block.data}`;
+
 	return (
-		<button
-			type="button"
-			aria-label="View image"
-			className="inline-block rounded-md border-0 bg-transparent p-0"
-			onClick={(event) => {
-				event.stopPropagation();
-				onImageClick?.(src);
-			}}
-		>
-			<ImageThumbnail
-				previewUrl={src}
-				name="Attached image"
-				className="cursor-pointer transition-opacity hover:opacity-80"
-			/>
-		</button>
+		<ImageAttachmentButton
+			src={src}
+			ariaLabel="View image"
+			onClick={onImageClick}
+		/>
 	);
 };
 
@@ -165,7 +105,7 @@ export const UserMessageContent: FC<{
 	isEditing?: boolean;
 	fadeFromBottom?: boolean;
 	onImageClick?: (src: string) => void;
-	onTextFileClick?: (content: string) => void;
+	onTextFileClick?: (attachment: PreviewTextAttachment) => void;
 }> = ({
 	displayState,
 	markdown,
