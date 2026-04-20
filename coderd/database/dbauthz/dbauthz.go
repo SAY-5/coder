@@ -2558,19 +2558,21 @@ func (q *querier) GetChatByIDForUpdate(ctx context.Context, id uuid.UUID) (datab
 }
 
 func (q *querier) GetChatCostPerChat(ctx context.Context, arg database.GetChatCostPerChatParams) ([]database.GetChatCostPerChatRow, error) {
-	// The handler layer already enforces cross-user authorization.
-	// We only require an authenticated actor here so unauthenticated calls fail closed.
-	if _, ok := ActorFromContext(ctx); !ok {
-		return nil, ErrNoActor
+	// Cost aggregates span all of the owner's chats, which may cross
+	// organizations. AnyOrganization() authorizes the caller if they have
+	// read permission on chats owned by arg.OwnerID in any org they belong
+	// to. Self-queries resolve via the org_member rule; cross-user admin
+	// queries resolve via the org-level wildcard.
+	if err := q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).AnyOrganization()); err != nil {
+		return nil, err
 	}
 	return q.db.GetChatCostPerChat(ctx, arg)
 }
 
 func (q *querier) GetChatCostPerModel(ctx context.Context, arg database.GetChatCostPerModelParams) ([]database.GetChatCostPerModelRow, error) {
-	// The handler layer already enforces cross-user authorization.
-	// We only require an authenticated actor here so unauthenticated calls fail closed.
-	if _, ok := ActorFromContext(ctx); !ok {
-		return nil, ErrNoActor
+	// See GetChatCostPerChat for the authorization rationale.
+	if err := q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).AnyOrganization()); err != nil {
+		return nil, err
 	}
 	return q.db.GetChatCostPerModel(ctx, arg)
 }
@@ -2583,10 +2585,9 @@ func (q *querier) GetChatCostPerUser(ctx context.Context, arg database.GetChatCo
 }
 
 func (q *querier) GetChatCostSummary(ctx context.Context, arg database.GetChatCostSummaryParams) (database.GetChatCostSummaryRow, error) {
-	// The handler layer already enforces cross-user authorization.
-	// We only require an authenticated actor here so unauthenticated calls fail closed.
-	if _, ok := ActorFromContext(ctx); !ok {
-		return database.GetChatCostSummaryRow{}, ErrNoActor
+	// See GetChatCostPerChat for the authorization rationale.
+	if err := q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceChat.WithOwner(arg.OwnerID.String()).AnyOrganization()); err != nil {
+		return database.GetChatCostSummaryRow{}, err
 	}
 	return q.db.GetChatCostSummary(ctx, arg)
 }
