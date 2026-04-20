@@ -307,7 +307,11 @@ export const ChatPageInput: FC<ChatPageInputProps> = ({
 		setAttachments,
 		setPreviewUrls,
 		setUploadStates,
-	} = useFileAttachments(organizationId);
+	} = useFileAttachments(organizationId, {
+		// Provider is read in a ref by the hook so resizing tracks
+		// the latest model selection without re-subscribing.
+		provider: modelOptions.find((o) => o.id === selectedModel)?.provider,
+	});
 	// Pre-populate attachments from existing file blocks when
 	// entering edit mode on a message with images.
 	useEffect(() => {
