@@ -531,9 +531,12 @@ export const AgentChatInput: FC<AgentChatInputProps> = ({
 			internalRef.current?.focus();
 		}
 	}, [isLoading]);
-	const isUploading = attachments.some(
-		(f) => uploadStates?.get(f)?.status === "uploading",
-	);
+	// Covers both pre-upload processing (e.g. image resize) and the
+	// actual upload — both must complete before a message can be sent.
+	const isUploading = attachments.some((f) => {
+		const status = uploadStates?.get(f)?.status;
+		return status === "uploading" || status === "processing";
+	});
 	const hasUploadedAttachments = attachments.some(
 		(f) => uploadStates?.get(f)?.status === "uploaded",
 	);

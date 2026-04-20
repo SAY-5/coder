@@ -13,7 +13,10 @@ import {
 } from "../utils/fetchTextAttachment";
 
 export type UploadState = {
-	status: "uploading" | "uploaded" | "error";
+	// "processing" covers any pre-upload client work (e.g. resize),
+	// so paste/drop handlers can commit the attachment synchronously
+	// without the send gate believing it is ready to dispatch.
+	status: "processing" | "uploading" | "uploaded" | "error";
 	fileId?: string;
 	error?: string;
 };
@@ -160,7 +163,8 @@ export const AttachmentPreview: FC<{
 								<ClipboardPasteIcon className="h-3.5 w-3.5" />
 							</button>
 						)}
-						{uploadState?.status === "uploading" && (
+						{(uploadState?.status === "uploading" ||
+							uploadState?.status === "processing") && (
 							<div className="absolute inset-0 flex items-center justify-center rounded-md bg-overlay">
 								<Spinner className="h-5 w-5 text-white" loading />
 							</div>

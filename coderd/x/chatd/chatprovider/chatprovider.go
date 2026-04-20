@@ -74,6 +74,29 @@ func ProviderDisplayName(provider string) string {
 	return normalized
 }
 
+// anthropicInlineImageByteCap is Anthropic's documented 5 MiB
+// per-inline-image limit. Kept in sync with ANTHROPIC_IMAGE_BUDGET_BYTES
+// in site/src/pages/AgentsPage/hooks/useFileAttachments.ts.
+const anthropicInlineImageByteCap = 5 * 1024 * 1024
+
+// InlineImageByteCap returns the per-image byte cap that the given
+// provider's upstream API will accept for inline image parts, or
+// (0, false) when no documented cap applies.
+//
+// Bedrock is treated identically to Anthropic because fantasy's
+// bedrock provider is a thin wrapper around the anthropic client
+// (providers/bedrock/bedrock.go calls anthropic.New with
+// anthropic.WithBedrock()) and inherits the same Messages-format
+// per-part inline-image cap.
+func InlineImageByteCap(provider string) (int, bool) {
+	switch NormalizeProvider(provider) {
+	case fantasyanthropic.Name, fantasybedrock.Name:
+		return anthropicInlineImageByteCap, true
+	default:
+		return 0, false
+	}
+}
+
 // ProviderAPIKeys contains API keys for provider calls.
 type ProviderAPIKeys struct {
 	OpenAI            string

@@ -5,6 +5,7 @@ import type * as TypesGen from "#/api/typesGenerated";
 import { cn } from "#/utils/cn";
 import { chatWidthClass, useChatFullWidth } from "../hooks/useChatFullWidth";
 import { useFileAttachments } from "../hooks/useFileAttachments";
+import { getProviderForModelOption } from "../utils/modelOptions";
 import type { ChatDetailError } from "../utils/usageLimitMessage";
 import {
 	AgentChatInput,
@@ -308,9 +309,7 @@ export const ChatPageInput: FC<ChatPageInputProps> = ({
 		setPreviewUrls,
 		setUploadStates,
 	} = useFileAttachments(organizationId, {
-		// Provider is read in a ref by the hook so resizing tracks
-		// the latest model selection without re-subscribing.
-		provider: modelOptions.find((o) => o.id === selectedModel)?.provider,
+		provider: getProviderForModelOption(modelOptions, selectedModel),
 	});
 	// Pre-populate attachments from existing file blocks when
 	// entering edit mode on a message with images.
