@@ -95,8 +95,11 @@ type Builder struct {
 	buildMetrics *Metrics
 }
 
-// resetCache clears all lazily-populated fields so that a retry within
+// resetCache clears lazily-populated fields so that a retry within
 // ReadModifyUpdate re-reads everything from the new transaction snapshot.
+// It is called only on retry attempts, not on the first attempt, so that
+// fields pre-populated by SetLastWorkspaceBuildInTx and
+// SetLastWorkspaceBuildJobInTx survive the initial entry into buildTx.
 func (b *Builder) resetCache() {
 	b.template = nil
 	b.templateVersion = nil
@@ -343,13 +346,20 @@ func (b *Builder) Build(
 	// RepeatableRead isolation ensures that we get a consistent view of the database while
 	// computing the new build.  This simplifies the logic so that we do not need to worry if
 	// later reads are consistent with earlier ones.
-	//
 	var workspaceBuild *database.WorkspaceBuild
 	var provisionerJob *database.ProvisionerJob
 	var provisionerDaemons []database.GetEligibleProvisionerDaemonsByProvisionerJobIDsRow
+	attempt := 0
 	err = database.ReadModifyUpdate(store, func(tx database.Store) error {
 		var err error
-		b.resetCache()
+		// On the first attempt, preserve any cache fields the caller
+		// pre-populated via SetLastWorkspaceBuildInTx or
+		// SetLastWorkspaceBuildJobInTx. On retry, clear the
+		// lazily-populated cache so reads come from the new snapshot.
+		if attempt > 0 {
+			b.resetCache()
+		}
+		attempt++
 		b.store = tx
 		workspaceBuild, provisionerJob, provisionerDaemons, err = b.buildTx(authFunc)
 		return err
