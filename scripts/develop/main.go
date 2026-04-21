@@ -9,7 +9,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -486,6 +488,26 @@ func develop(ctx context.Context, logger slog.Logger, cfg *devConfig) error {
 			logger.Warn(ctx, "starter template setup failed, continuing", slog.Error(err))
 		}
 	}
+
+	if err := setupEchoProvider(ctx, logger, cfg, client); err != nil {
+		logger.Warn(ctx, "echo provider setup failed, continuing", slog.Error(err))
+	}
+
+	// Serve demo plugin files for testing.
+	go func() {
+		pluginDir := filepath.Join(cfg.projectRoot, "examples", "plugins", "demo")
+		mux := http.NewServeMux()
+		mux.Handle("/", http.FileServer(http.Dir(pluginDir)))
+		srv := &http.Server{
+			Addr:              "0.0.0.0:9876",
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		logger.Info(ctx, "serving demo plugin", slog.F("addr", srv.Addr), slog.F("dir", pluginDir))
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Warn(ctx, "demo plugin server failed", slog.Error(err))
+		}
+	}()
 
 	// Update migration tracking after the server has applied
 	// any new migrations. This keeps the cache current so the
@@ -1177,6 +1199,13 @@ func printBanner(ctx context.Context, logger slog.Logger, cfg *devConfig, promet
 	}
 	line(
 		"",
+		"Demo Plugin:",
+	)
+	for _, h := range ifaces {
+		line(indent(fmt.Sprintf("http://%s:9876", h)))
+	}
+	line(
+		"",
 		"Use ./scripts/coder-dev.sh to talk to this instance!",
 		fmt.Sprintf("  alias cdr=%s/scripts/coder-dev.sh", cfg.projectRoot),
 		"",
@@ -1252,4 +1281,58 @@ func shellBool(b bool) string { //nolint:revive // trivial bool-to-string helper
 
 func developInCoder() bool {
 	return os.Getenv("DEVELOP_IN_CODER") == "1" || os.Getenv("CODER_AGENT_URL") != ""
+}
+
+// setupEchoProvider creates a built-in echo chat provider and model
+// so the agents UI can be tested without external AI keys.
+func setupEchoProvider(ctx context.Context, logger slog.Logger, _ *devConfig, client *codersdk.Client) error {
+	// Create the echo provider.
+	providerResp, err := client.Request(ctx, http.MethodPost,
+		"/api/experimental/chats/providers",
+		map[string]any{
+			"provider": "echo",
+			"enabled":  true,
+		},
+	)
+	if err != nil {
+		return xerrors.Errorf("create echo provider: %w", err)
+	}
+	defer providerResp.Body.Close()
+	if providerResp.StatusCode != http.StatusCreated && providerResp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(providerResp.Body)
+		return xerrors.Errorf("create echo provider: status %d: %s", providerResp.StatusCode, body)
+	}
+
+	// Parse provider ID from response.
+	var provider struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(providerResp.Body).Decode(&provider); err != nil {
+		return xerrors.Errorf("decode provider response: %w", err)
+	}
+
+	// Create the echo model config.
+	modelResp, err := client.Request(ctx, http.MethodPost,
+		"/api/experimental/chats/model-configs",
+		map[string]any{
+			"provider":              "echo",
+			"model":                 "echo-1",
+			"display_name":          "Echo (Test)",
+			"enabled":               true,
+			"is_default":            true,
+			"context_limit":         200000,
+			"compression_threshold": 80,
+		},
+	)
+	if err != nil {
+		return xerrors.Errorf("create echo model: %w", err)
+	}
+	defer modelResp.Body.Close()
+	if modelResp.StatusCode != http.StatusCreated && modelResp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(modelResp.Body)
+		return xerrors.Errorf("create echo model: status %d: %s", modelResp.StatusCode, body)
+	}
+
+	logger.Info(ctx, "echo test provider configured")
+	return nil
 }
