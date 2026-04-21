@@ -532,7 +532,7 @@ export const AgentChatInput: FC<AgentChatInputProps> = ({
 		}
 	}, [isLoading]);
 	// Covers both pre-upload processing (e.g. image resize) and the
-	// actual upload — both must complete before a message can be sent.
+	// actual upload; both must complete before a message can be sent.
 	const isUploading = attachments.some((f) => {
 		const status = uploadStates?.get(f)?.status;
 		return status === "uploading" || status === "processing";
@@ -748,7 +748,7 @@ export const AgentChatInput: FC<AgentChatInputProps> = ({
 				{/* Warn about invisible Unicode in the message text.
 				 * Unlike the admin/user prompt textareas (which strip
 				 * invisible chars server-side on save), the chat input
-				 * is the user's free-form message — we don't silently
+				 * is the user's free-form message; we don't silently
 				 * mutate it. Instead we surface a warning so the user
 				 * can make an informed decision. This guards against
 				 * social engineering attacks where a user is tricked
@@ -965,7 +965,7 @@ export const AgentChatInput: FC<AgentChatInputProps> = ({
 								Planning
 							</span>
 						)}
-						{/* Badge row — all badges and the pill always
+						{/* Badge row; all badges and the pill always
 						 * render so the DOM structure never changes.
 						 * Overflow badges use invisible + order-1 to
 						 * hide and reorder via CSS. The pill is invisible
@@ -996,7 +996,7 @@ export const AgentChatInput: FC<AgentChatInputProps> = ({
 									/>
 								);
 							})}
-							{/* Pill — always in the DOM so it permanently
+							{/* Pill; always in the DOM so it permanently
 							 * reserves layout space. Invisible when nothing
 							 * overflows. CSS order keeps it before order-1
 							 * (overflow) badges. */}

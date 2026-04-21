@@ -75,8 +75,13 @@ func ProviderDisplayName(provider string) string {
 }
 
 // anthropicInlineImageByteCap is Anthropic's documented 5 MiB
-// per-inline-image limit. Kept in sync with ANTHROPIC_IMAGE_BUDGET_BYTES
-// in site/src/pages/AgentsPage/hooks/useFileAttachments.ts.
+// per-inline-image limit; this value is the hard wire-level cap.
+// The client-side ANTHROPIC_IMAGE_BUDGET_BYTES constant in
+// site/src/pages/AgentsPage/hooks/useFileAttachments.ts derives
+// from the same upstream limit but sits slightly lower so
+// encoder framing overhead still fits within this cap. Both
+// should be revisited together whenever Anthropic revises the
+// limit.
 const anthropicInlineImageByteCap = 5 * 1024 * 1024
 
 // InlineImageByteCap returns the per-image byte cap that the given

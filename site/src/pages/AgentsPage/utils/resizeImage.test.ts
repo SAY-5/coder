@@ -70,6 +70,20 @@ describe("resizeImageToMaxBytes", () => {
 		const result = await resizeImageToMaxBytes(file, 1024 * 1024);
 		expect(result).toBeNull();
 	});
+
+	it("returns an under-budget unsupported-MIME image unchanged", async () => {
+		// Passes an under-budget AVIF/BMP/SVG through without
+		// touching it. The function's contract is "give me
+		// something <= maxBytes" and the caller already has that,
+		// so there's no reason to refuse the file just because we
+		// wouldn't know how to re-encode it if it were oversized.
+		const bytes = new Uint8Array(512);
+		const file = new File([bytes], "icon.bmp", {
+			type: "image/bmp",
+		});
+		const result = await resizeImageToMaxBytes(file, 4096);
+		expect(result).toBe(file);
+	});
 });
 
 describe("resizeImageToMaxBytes with stubbed decoders", () => {
@@ -96,9 +110,19 @@ describe("resizeImageToMaxBytes with stubbed decoders", () => {
 			encodeCalls: [],
 		};
 
-		// Fake createImageBitmap: respects resizeWidth/Height the way
-		// the production code relies on (clamp-in-box, preserve
-		// aspect ratio), and records each call for assertions.
+		// Fake createImageBitmap that matches the HTML spec's output-
+		// dimension rules (createImageBitmap algorithm, "output
+		// dimensions" step):
+		//   - both resizeWidth and resizeHeight present  => output is
+		//     exactly those dimensions (stretches if source ratio
+		//     differs). This is the spec-correct behavior that DEREM-1
+		//     flagged in the original decoder code.
+		//   - only resizeWidth   => outputHeight scales proportionally.
+		//   - only resizeHeight  => outputWidth  scales proportionally.
+		//   - neither            => source dimensions unchanged.
+		// The fake additionally caps at source dimensions, matching how
+		// Chrome/Firefox implement the options as a clamp rather than
+		// an upscale. Every call is recorded for assertions.
 		vi.stubGlobal(
 			"createImageBitmap",
 			vi.fn(
@@ -113,16 +137,26 @@ describe("resizeImageToMaxBytes with stubbed decoders", () => {
 					if (state.decodeThrows) {
 						throw new Error("decode boom");
 					}
-					let w = state.srcWidth;
-					let h = state.srcHeight;
-					const limit = Math.min(
-						options?.resizeWidth ?? Number.POSITIVE_INFINITY,
-						options?.resizeHeight ?? Number.POSITIVE_INFINITY,
-					);
-					if (Number.isFinite(limit) && limit > 0) {
-						const scale = Math.min(1, limit / w, limit / h);
-						w = Math.max(1, Math.round(w * scale));
-						h = Math.max(1, Math.round(h * scale));
+					const srcW = state.srcWidth;
+					const srcH = state.srcHeight;
+					const rW = options?.resizeWidth;
+					const rH = options?.resizeHeight;
+					let w: number;
+					let h: number;
+					if (rW !== undefined && rH !== undefined) {
+						// Spec: stretch-to-fit. Browsers additionally
+						// avoid upscaling, so clamp each axis at source.
+						w = Math.min(rW, srcW);
+						h = Math.min(rH, srcH);
+					} else if (rW !== undefined) {
+						w = Math.min(rW, srcW);
+						h = Math.max(1, Math.round((srcH * w) / srcW));
+					} else if (rH !== undefined) {
+						h = Math.min(rH, srcH);
+						w = Math.max(1, Math.round((srcW * h) / srcH));
+					} else {
+						w = srcW;
+						h = srcH;
 					}
 					return {
 						width: w,
@@ -145,7 +179,7 @@ describe("resizeImageToMaxBytes with stubbed decoders", () => {
 			}
 			getContext() {
 				// drawImage is called on whatever ctx we return; accept
-				// any args and return nothing — the test isn't
+				// any args and return nothing; the test isn't
 				// inspecting pixel data.
 				return {
 					drawImage: () => undefined,
@@ -173,7 +207,7 @@ describe("resizeImageToMaxBytes with stubbed decoders", () => {
 
 	it("re-encodes an oversized image down to the requested byte budget", async () => {
 		// 4096² pixels × 0.5 bytes/pixel × 0.85 quality ≈ 7.1 MiB
-		// raw — well over budget, forcing at least a few shrink
+		// raw; well over budget, forcing at least a few shrink
 		// iterations before convergence.
 		const file = new File([new Uint8Array(6 * 1024 * 1024)], "big.png", {
 			type: "image/png",
@@ -189,37 +223,72 @@ describe("resizeImageToMaxBytes with stubbed decoders", () => {
 		expect(state.encodeCalls.length).toBeGreaterThan(0);
 	});
 
-	it("passes resizeWidth/resizeHeight to the decoder so the bitmap cannot exceed the clamp", async () => {
-		// Source is far larger than MAX_INITIAL_DIMENSION on both
-		// axes. Without the resizeWidth/Height options the decoder
-		// would allocate a ~60000×40000 bitmap (~9.6 GB RGBA).
+	it("decoder never stretches non-square sources (DEREM-1 regression)", async () => {
+		// 4:1 panorama with the long axis ABOVE MAX_INITIAL_DIMENSION.
+		// That forces the decoder to engage the resize options: if
+		// decodeToBitmap passes both resizeWidth AND resizeHeight,
+		// the spec guarantees the output is exactly those dims
+		// (8192x8192, 1:1), destroying the source ratio. Passing
+		// only ONE dim (the correct fix) keeps the 4:1 ratio.
+		state.srcWidth = 16_000;
+		state.srcHeight = 4_000; // 4:1, width > 8192 so resize engages
+		const file = new File([new Uint8Array(6 * 1024 * 1024)], "wide.png", {
+			type: "image/png",
+		});
+		await resizeImageToMaxBytes(file, 32 * 1024);
+		expect(state.encodeCalls.length).toBeGreaterThan(0);
+		// The first encode runs at the decoded bitmap's dimensions,
+		// so its ratio must match the source's 4:1 within a pixel of
+		// rounding. If decodeToBitmap regressed to passing both resize
+		// dims, this ratio would be 1:1 and the assertion would fail.
+		const first = state.encodeCalls[0];
+		const ratio = first.width / first.height;
+		expect(ratio).toBeGreaterThanOrEqual(4 - 0.05);
+		expect(ratio).toBeLessThanOrEqual(4 + 0.05);
+		// Both axes stay within the decoder-side clamp.
+		expect(first.width).toBeLessThanOrEqual(8192);
+		expect(first.height).toBeLessThanOrEqual(8192);
+	});
+
+	it("keeps the bitmap within MAX_INITIAL_DIMENSION on both axes for extreme portraits", async () => {
+		// Tall portrait where width-clamped first pass would still
+		// produce a bitmap taller than the clamp. Exercises the
+		// second createImageBitmap call that pins resizeHeight.
+		state.srcWidth = 2000;
+		state.srcHeight = 60_000; // height > MAX after width clamp
+		const file = new File([new Uint8Array(6 * 1024 * 1024)], "tall.png", {
+			type: "image/png",
+		});
+		await resizeImageToMaxBytes(file, 64 * 1024);
+		expect(state.decodeCalls).toBe(2);
+		// Every recorded encode must be within the 8192² box.
+		for (const call of state.encodeCalls) {
+			expect(call.width).toBeLessThanOrEqual(8192);
+			expect(call.height).toBeLessThanOrEqual(8192);
+		}
+		// Aspect ratio of the first encode must match the source.
+		const first = state.encodeCalls[0];
+		const sourceRatio = 2000 / 60_000;
+		const bitmapRatio = first.width / first.height;
+		// Allow ±1% rounding.
+		expect(bitmapRatio).toBeGreaterThan(sourceRatio * 0.99);
+		expect(bitmapRatio).toBeLessThan(sourceRatio * 1.01);
+	});
+
+	it("stays within MAX_INITIAL_DIMENSION when source exceeds it on both axes", async () => {
+		// Common oversized case: a 60000x40000 source. Width-clamped
+		// first pass produces 8192x5461, which already fits, so no
+		// second decode is needed.
 		state.srcWidth = 60_000;
 		state.srcHeight = 40_000;
 		const file = new File([new Uint8Array(6 * 1024 * 1024)], "huge.png", {
 			type: "image/png",
 		});
 		await resizeImageToMaxBytes(file, 256 * 1024);
-		// Every recorded encode must be within the 8192² clamp so we
-		// know the clamp is applied at decode time, not later.
+		expect(state.decodeCalls).toBe(1);
 		for (const call of state.encodeCalls) {
 			expect(call.width).toBeLessThanOrEqual(8192);
 			expect(call.height).toBeLessThanOrEqual(8192);
-		}
-	});
-
-	it("preserves aspect ratio across the shrink loop", async () => {
-		state.srcWidth = 8000;
-		state.srcHeight = 2000; // 4:1 ratio
-		const file = new File([new Uint8Array(6 * 1024 * 1024)], "wide.png", {
-			type: "image/png",
-		});
-		await resizeImageToMaxBytes(file, 32 * 1024);
-		expect(state.encodeCalls.length).toBeGreaterThan(0);
-		for (const call of state.encodeCalls) {
-			// Allow ±1 px rounding across iterative Math.round calls.
-			const ratio = call.width / call.height;
-			expect(ratio).toBeGreaterThanOrEqual(4 - 0.05);
-			expect(ratio).toBeLessThanOrEqual(4 + 0.05);
 		}
 	});
 
@@ -250,6 +319,54 @@ describe("resizeImageToMaxBytes with stubbed decoders", () => {
 		});
 		const result = await resizeImageToMaxBytes(file, 4096);
 		expect(result).toBeNull();
+	});
+
+	it("fake createImageBitmap matches HTML spec output-dimension rules", async () => {
+		// Guards against the test suite masking production bugs by
+		// scaling uniformly when both resize dims are provided.
+		// DEREM-2 flagged the previous fake doing exactly that; if
+		// someone reintroduces uniform scaling here, this test fails.
+		state.srcWidth = 4000;
+		state.srcHeight = 1000;
+		const blob = new Blob([new Uint8Array(8)], { type: "image/png" });
+
+		// Both dims: spec says the output is exactly those dims
+		// (stretches). Browsers do not upscale, so values cap at
+		// source; with source > clamp, we get exactly the clamp.
+		const stretched = await (
+			globalThis as unknown as {
+				createImageBitmap: (
+					blob: Blob,
+					opts?: { resizeWidth?: number; resizeHeight?: number },
+				) => Promise<ImageBitmap>;
+			}
+		).createImageBitmap(blob, { resizeWidth: 800, resizeHeight: 800 });
+		expect(stretched.width).toBe(800);
+		expect(stretched.height).toBe(800);
+
+		// Only resizeWidth: other axis scales proportionally.
+		const widthOnly = await (
+			globalThis as unknown as {
+				createImageBitmap: (
+					blob: Blob,
+					opts?: { resizeWidth?: number; resizeHeight?: number },
+				) => Promise<ImageBitmap>;
+			}
+		).createImageBitmap(blob, { resizeWidth: 800 });
+		expect(widthOnly.width).toBe(800);
+		expect(widthOnly.height).toBe(200); // 1000 * 800/4000
+
+		// Only resizeHeight: other axis scales proportionally.
+		const heightOnly = await (
+			globalThis as unknown as {
+				createImageBitmap: (
+					blob: Blob,
+					opts?: { resizeWidth?: number; resizeHeight?: number },
+				) => Promise<ImageBitmap>;
+			}
+		).createImageBitmap(blob, { resizeHeight: 200 });
+		expect(heightOnly.height).toBe(200);
+		expect(heightOnly.width).toBe(800); // 4000 * 200/1000
 	});
 
 	it("keeps the File type honest when the encoder falls back to PNG", async () => {

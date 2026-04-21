@@ -1,7 +1,6 @@
 package chatd
 
 import (
-	"bytes"
 	"context"
 	"strconv"
 	"testing"
@@ -144,6 +143,19 @@ func TestChatFileResolver_RejectsOversizedImages(t *testing.T) {
 		},
 	}
 
+	// Allocate one buffer large enough for the biggest case in the
+	// table and slice prefixes for each case. This keeps the whole
+	// parallel run at ~one allocation of the maximum size instead
+	// of N × max (the resolver only reads len(f.Data), never the
+	// bytes, so shared backing is safe).
+	maxSize := 0
+	for _, tc := range tests {
+		if tc.size > maxSize {
+			maxSize = tc.size
+		}
+	}
+	sharedData := make([]byte, maxSize)
+
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -158,7 +170,7 @@ func TestChatFileResolver_RejectsOversizedImages(t *testing.T) {
 				ID:       fileID,
 				Name:     "attachment.png",
 				Mimetype: tc.mimetype,
-				Data:     bytes.Repeat([]byte{0x00}, tc.size),
+				Data:     sharedData[:tc.size],
 			}
 			db.EXPECT().
 				GetChatFilesByIDs(gomock.Any(), []uuid.UUID{fileID}).
@@ -210,23 +222,26 @@ func TestChatFileResolver_MultiFileFailsFastOnFirstOversized(t *testing.T) {
 	server := &Server{db: db}
 
 	anthropicCap := inlineImageCapFor(t, "anthropic")
+	// One shared buffer sized for the oversize file; the ok files
+	// are tiny prefixes of the same backing array.
+	buf := make([]byte, anthropicCap+1)
 	okFileA := database.ChatFile{
 		ID:       uuid.New(),
 		Name:     "ok-a.png",
 		Mimetype: "image/png",
-		Data:     bytes.Repeat([]byte{0x00}, 1024),
+		Data:     buf[:1024],
 	}
 	oversized := database.ChatFile{
 		ID:       uuid.New(),
 		Name:     "too-big.png",
 		Mimetype: "image/png",
-		Data:     bytes.Repeat([]byte{0x00}, anthropicCap+1),
+		Data:     buf,
 	}
 	okFileB := database.ChatFile{
 		ID:       uuid.New(),
 		Name:     "ok-b.png",
 		Mimetype: "image/png",
-		Data:     bytes.Repeat([]byte{0x00}, 1024),
+		Data:     buf[:1024],
 	}
 	ids := []uuid.UUID{okFileA.ID, oversized.ID, okFileB.ID}
 
@@ -280,13 +295,15 @@ func TestChatFileResolver_UnknownProviderSkipsCapCheck(t *testing.T) {
 	server := &Server{db: db}
 
 	fileID := uuid.New()
+	// Exactly 1 byte above the Anthropic cap is enough to prove
+	// the backstop is skipped for uncapped providers; no need to
+	// allocate tens of MiB in CI.
+	overAnyCap := inlineImageCapFor(t, "anthropic") + 1
 	row := database.ChatFile{
 		ID:       fileID,
 		Name:     "huge.png",
 		Mimetype: "image/png",
-		// Well above every documented cap; but without a matching
-		// provider the backstop must not fire.
-		Data: bytes.Repeat([]byte{0x00}, 50*1024*1024),
+		Data:     make([]byte, overAnyCap),
 	}
 	db.EXPECT().
 		GetChatFilesByIDs(gomock.Any(), []uuid.UUID{fileID}).

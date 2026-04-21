@@ -7,7 +7,7 @@
  * client avoids having the server decode attacker-controlled image
  * bytes (image-bomb DoS surface).
  *
- * This module is plain TS — no React — so it can be called from any
+ * This module is plain TS; no React; so it can be called from any
  * upload pipeline.
  */
 
@@ -28,7 +28,7 @@ const RESIZABLE_MIME_TYPES = new Set([
 // mobile, Chrome ~16384 per side on desktop). 8192 is a safe
 // conservative lower bound that still preserves plenty of detail for
 // typical screenshots. Applied at the createImageBitmap boundary so
-// the raw decoded bitmap never exceeds the clamp — a low-byte image
+// the raw decoded bitmap never exceeds the clamp; a low-byte image
 // with pathologically large pixel extent therefore cannot OOM the
 // tab on decode.
 const MAX_INITIAL_DIMENSION = 8192;
@@ -91,18 +91,28 @@ export async function resizeImageToMaxBytes(
 	if (!file.type.startsWith("image/")) {
 		return file;
 	}
-	// Animated formats — return as-is rather than silently producing
+	// Animated formats; return as-is rather than silently producing
 	// a single-frame still.
 	if (file.type === "image/gif") {
 		return file;
 	}
-	// Fast path: already within budget in a format the server allows.
-	// Uses <= to match the caller's gate (useFileAttachments) and the
-	// server-side cap predicate, so a file at exactly `maxBytes` is
-	// consistently treated as "already fits".
-	if (file.size <= maxBytes && RESIZABLE_MIME_TYPES.has(file.type)) {
+	// Fast path: already within the caller-provided budget, so
+	// there's no reason to touch it. This short-circuit runs for
+	// every image MIME (including ones we wouldn't know how to
+	// re-encode) because the function's contract is "give me
+	// something <= maxBytes" and we already have that. Uses <= to
+	// mirror the caller's gate (useFileAttachments's
+	// imageBudgetForProvider check). Server-side backstops (see
+	// chatprovider.InlineImageByteCap) use a stricter inclusive
+	// cap at the true upstream limit; the client budget deliberately
+	// sits below that limit so a file at exactly `maxBytes` is still
+	// comfortably under the server's rejection threshold.
+	if (file.size <= maxBytes) {
 		return file;
 	}
+	// Over budget and the type is not in our resizable allowlist
+	// (e.g. image/bmp, image/avif): refuse rather than silently
+	// produce a black canvas or a WebP with a wrong-extension name.
 	if (!RESIZABLE_MIME_TYPES.has(file.type)) {
 		return null;
 	}
@@ -169,15 +179,35 @@ async function shrinkOnce(file: File, maxBytes: number): Promise<File | null> {
 async function decodeToBitmap(file: File): Promise<ImageBitmap | null> {
 	// createImageBitmap is the fastest path and avoids ever drawing
 	// through an <img> tag (which would require DOM attachment in
-	// some browsers). The resize* options clamp the decoded bitmap
-	// before it reaches memory, so a small file with pathological
-	// pixel extent cannot blow up RAM here.
+	// some browsers).
+	//
+	// Per the HTML spec (createImageBitmap, algorithm step "output
+	// dimensions"), passing both `resizeWidth` and `resizeHeight`
+	// makes the output *exactly* that size regardless of the
+	// source's aspect ratio. That would stretch a 1920x1080
+	// screenshot into an 8192x8192 square. To fit-within-box while
+	// preserving aspect ratio we pass only ONE resize dimension
+	// initially; the browser then computes the other axis
+	// proportionally. For extreme aspect ratios (tall portrait or
+	// long panorama) the initial pass may still produce a bitmap
+	// whose other axis exceeds the clamp, so we do a second decode
+	// with the other axis pinned. The pathological 1x100000 case
+	// therefore costs at most two decodes, and the result is always
+	// <= MAX_INITIAL_DIMENSION on both axes with the source ratio
+	// preserved.
 	if (typeof createImageBitmap === "function") {
-		return await createImageBitmap(file, {
+		let bitmap = await createImageBitmap(file, {
 			resizeWidth: MAX_INITIAL_DIMENSION,
-			resizeHeight: MAX_INITIAL_DIMENSION,
 			resizeQuality: "medium",
 		});
+		if (bitmap.height > MAX_INITIAL_DIMENSION) {
+			bitmap.close?.();
+			bitmap = await createImageBitmap(file, {
+				resizeHeight: MAX_INITIAL_DIMENSION,
+				resizeQuality: "medium",
+			});
+		}
+		return bitmap;
 	}
 	// Fallback: decode via <img> + Blob URL. Only reached on very
 	// old browsers and in some test environments. This path does
@@ -221,7 +251,7 @@ async function encodeWebP(
 	height: number,
 	quality: number,
 ): Promise<Blob | null> {
-	// Prefer OffscreenCanvas when available — its convertToBlob is
+	// Prefer OffscreenCanvas when available; its convertToBlob is
 	// fully async and does not require the canvas to be laid out.
 	if (typeof OffscreenCanvas === "function") {
 		const canvas = new OffscreenCanvas(width, height);

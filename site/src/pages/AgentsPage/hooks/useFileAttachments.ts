@@ -21,15 +21,15 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 // re-encoded before upload so we never have to reject them.
 const DEFAULT_IMAGE_BUDGET_BYTES = MAX_UPLOAD_BYTES - 16 * 1024;
 
-// Anthropic's documented inline image budget is 5 MiB (5,242,880
-// bytes). Stay slightly below to leave room for framing on the
-// wire. This is stricter than DEFAULT_IMAGE_BUDGET_BYTES, so the
-// Anthropic path uses it even though the upload endpoint itself
-// would accept more.
-//
-// Kept in sync with coderd/x/chatd/chatprovider/chatprovider.go
-// `anthropicInlineImageByteCap` (server-side backstop) — adjust the
-// byte values together if Anthropic ever revises the limit.
+// Anthropic's documented inline-image wire limit is 5 MiB. This
+// client budget sits slightly below that to leave room for
+// encoder framing overhead; a file at exactly
+// ANTHROPIC_IMAGE_BUDGET_BYTES is still comfortably under the
+// server-side backstop (`anthropicInlineImageByteCap` in
+// coderd/x/chatd/chatprovider/chatprovider.go), which checks
+// against the true 5 MiB wire limit. Both constants derive from
+// the same upstream limit, so revisit them together if Anthropic
+// revises it.
 const ANTHROPIC_IMAGE_BUDGET_BYTES = 5 * 1024 * 1024 - 16 * 1024;
 
 // Providers that inherit Anthropic's stricter 5 MiB inline image cap.
@@ -351,18 +351,24 @@ export function useFileAttachments(
 				return next;
 			});
 			setPreviewUrls((prev) => {
-				if (!prev.has(original)) return prev;
+				// Skip entirely when no replacement occurred so the
+				// original's still-in-use blob URL isn't revoked out
+				// from under its thumbnail.
+				if (!prev.has(original) || !replaced) return prev;
 				const next = new Map(prev);
 				const oldUrl = next.get(original);
 				if (oldUrl?.startsWith("blob:")) URL.revokeObjectURL(oldUrl);
 				next.delete(original);
-				if (replaced && replacement.type !== "text/plain") {
+				if (replacement.type !== "text/plain") {
 					next.set(replacement, URL.createObjectURL(replacement));
 				}
 				return next;
 			});
 			setUploadStates((prev) => {
-				if (!prev.has(original)) return prev;
+				// Skip when no replacement occurred: startUpload
+				// below will overwrite the original's "processing"
+				// state with "uploading" directly.
+				if (!prev.has(original) || !replaced) return prev;
 				const next = new Map(prev);
 				next.delete(original);
 				return next;
