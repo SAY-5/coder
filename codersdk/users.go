@@ -639,7 +639,7 @@ func (c *Client) PostOrganizationMembers(ctx context.Context, organizationID uui
 		return nil, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode != http.StatusCreated {
 		return nil, ReadBodyAsError(res)
 	}
 	var members []OrganizationMember

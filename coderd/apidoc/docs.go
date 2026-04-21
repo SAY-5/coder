@@ -3781,8 +3781,8 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "201": {
+                        "description": "Created",
                         "schema": {
                             "type": "array",
                             "items": {
@@ -4024,7 +4024,7 @@ const docTemplate = `{
                 "tags": [
                     "Members"
                 ],
-                "summary": "Add organization member",
+                "summary": "Add organization member (deprecated)",
                 "operationId": "add-organization-member",
                 "deprecated": true,
                 "parameters": [

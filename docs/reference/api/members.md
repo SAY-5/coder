@@ -135,7 +135,7 @@ curl -X POST http://coder-server:8080/api/v2/organizations/{organization}/member
 
 ### Example responses
 
-> 200 Response
+> 201 Response
 
 ```json
 [
@@ -157,13 +157,13 @@ curl -X POST http://coder-server:8080/api/v2/organizations/{organization}/member
 
 ### Responses
 
-| Status | Meaning                                                 | Description | Schema                                                                        |
-|--------|---------------------------------------------------------|-------------|-------------------------------------------------------------------------------|
-| 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1) | OK          | array of [codersdk.OrganizationMember](schemas.md#codersdkorganizationmember) |
+| Status | Meaning                                                      | Description | Schema                                                                        |
+|--------|--------------------------------------------------------------|-------------|-------------------------------------------------------------------------------|
+| 201    | [Created](https://tools.ietf.org/html/rfc7231#section-6.3.2) | Created     | array of [codersdk.OrganizationMember](schemas.md#codersdkorganizationmember) |
 
 <h3 id="batch-add-organization-members-responseschema">Response Schema</h3>
 
-Status Code **200**
+Status Code **201**
 
 | Name                 | Type              | Required | Restrictions | Description |
 |----------------------|-------------------|----------|--------------|-------------|
@@ -704,7 +704,7 @@ curl -X GET http://coder-server:8080/api/v2/organizations/{organization}/members
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
 
-## Add organization member
+## Add organization member (deprecated)
 
 ### Code samples
 

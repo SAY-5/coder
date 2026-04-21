@@ -29,7 +29,7 @@ import (
 // unexpected database errors.
 var errDuplicateMember = xerrors.New("duplicate member")
 
-// @Summary Add organization member
+// @Summary Add organization member (deprecated)
 // @ID add-organization-member
 // @Security CoderSessionToken
 // @Produce json
@@ -106,7 +106,7 @@ func (api *API) postOrganizationMember(rw http.ResponseWriter, r *http.Request) 
 // @Tags Members
 // @Param organization path string true "Organization ID"
 // @Param request body codersdk.AddOrganizationMembersRequest true "Add members request"
-// @Success 200 {array} codersdk.OrganizationMember
+// @Success 201 {array} codersdk.OrganizationMember
 // @Router /organizations/{organization}/members [post]
 func (api *API) postOrganizationMembers(rw http.ResponseWriter, r *http.Request) {
 	var (
@@ -160,7 +160,7 @@ func (api *API) postOrganizationMembers(rw http.ResponseWriter, r *http.Request)
 	users := make([]database.User, 0, len(req.UserIDs))
 	for _, uid := range req.UserIDs {
 		user, err := api.Database.GetUserByID(ctx, uid)
-		if xerrors.Is(err, sql.ErrNoRows) {
+		if httpapi.Is404Error(err) {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
 				Message: fmt.Sprintf("User %q not found.", uid),
 			})
@@ -220,7 +220,12 @@ func (api *API) postOrganizationMembers(rw http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	httpapi.Write(ctx, rw, http.StatusOK, resp)
+	if len(resp) == 0 {
+		httpapi.InternalServerError(rw, xerrors.Errorf("expected members in response"))
+		return
+	}
+
+	httpapi.Write(ctx, rw, http.StatusCreated, resp)
 }
 
 // @Summary Remove organization member
