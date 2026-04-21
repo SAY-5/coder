@@ -146,7 +146,7 @@ export const PluginIframe: FC<PluginIframeProps> = ({
 			<iframe
 				ref={iframeRef}
 				src={plugin.url}
-				sandbox="allow-scripts allow-forms"
+				sandbox="allow-scripts allow-forms allow-same-origin"
 				title={`Plugin: ${plugin.display_name}`}
 				className="h-full w-full border-0"
 				onLoad={sendInit}
