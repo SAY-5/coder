@@ -14273,6 +14273,7 @@ const docTemplate = `{
             "properties": {
                 "user_ids": {
                     "type": "array",
+                    "maxItems": 100,
                     "items": {
                         "type": "string",
                         "format": "uuid"

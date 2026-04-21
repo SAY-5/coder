@@ -23,6 +23,12 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 )
 
+// errDuplicateMember is returned from the batch insert transaction
+// when a user is already a member of the organization, allowing
+// the handler to distinguish expected constraint violations from
+// unexpected database errors.
+var errDuplicateMember = xerrors.New("duplicate member")
+
 // @Summary Add organization member
 // @ID add-organization-member
 // @Security CoderSessionToken
@@ -154,10 +160,14 @@ func (api *API) postOrganizationMembers(rw http.ResponseWriter, r *http.Request)
 	users := make([]database.User, 0, len(req.UserIDs))
 	for _, uid := range req.UserIDs {
 		user, err := api.Database.GetUserByID(ctx, uid)
-		if err != nil {
+		if xerrors.Is(err, sql.ErrNoRows) {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
 				Message: fmt.Sprintf("User %q not found.", uid),
 			})
+			return
+		}
+		if err != nil {
+			httpapi.InternalServerError(rw, err)
 			return
 		}
 		if !api.manualOrganizationMembership(ctx, rw, user) {
@@ -177,7 +187,8 @@ func (api *API) postOrganizationMembers(rw http.ResponseWriter, r *http.Request)
 				Roles:          []string{},
 			})
 			if database.IsUniqueViolation(err, database.UniqueOrganizationMembersPkey) {
-				return xerrors.Errorf("user %q is already a member of %q", user.Username, organization.DisplayName)
+				return xerrors.Errorf("user %q is already a member of %q: %w",
+					user.Username, organization.DisplayName, errDuplicateMember)
 			}
 			if err != nil {
 				return xerrors.Errorf("insert member %q: %w", user.Username, err)
@@ -187,10 +198,14 @@ func (api *API) postOrganizationMembers(rw http.ResponseWriter, r *http.Request)
 		return nil
 	}, nil)
 	if err != nil {
-		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
-			Message: "Failed to add members.",
-			Detail:  err.Error(),
-		})
+		if xerrors.Is(err, errDuplicateMember) {
+			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
+				Message: "Failed to add members.",
+				Detail:  err.Error(),
+			})
+			return
+		}
+		httpapi.InternalServerError(rw, err)
 		return
 	}
 
@@ -619,8 +634,8 @@ func (api *API) allowChangingMemberRoles(ctx context.Context, rw http.ResponseWr
 	return true
 }
 
-// convertOrganizationMembers batches the role lookup to make only 1 sql call
-// We
+// convertOrganizationMembers batches the role lookup to make only
+// one SQL call instead of one per member.
 func convertOrganizationMembers(ctx context.Context, db database.Store, mems []database.OrganizationMember) ([]codersdk.OrganizationMember, error) {
 	converted := make([]codersdk.OrganizationMember, 0, len(mems))
 	roleLookup := make([]database.NameOrganizationPair, 0)

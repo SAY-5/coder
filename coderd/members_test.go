@@ -3,6 +3,7 @@ package coderd_test
 import (
 	"context"
 	"database/sql"
+	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
@@ -47,6 +48,135 @@ func TestAddMember(t *testing.T) {
 		member, err := owner.OrganizationMember(ctx, first.OrganizationID.String(), codersdk.Me)
 		require.NoError(t, err)
 		require.Equal(t, member.UserID, first.UserID)
+	})
+}
+
+func TestAddMembers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		owner, db := coderdtest.NewWithDatabase(t, nil)
+		first := coderdtest.CreateFirstUser(t, owner)
+
+		ctx := testutil.Context(t, testutil.WaitMedium)
+
+		// Create a second organization via dbgen to avoid needing
+		// the enterprise multi-org feature.
+		secondOrg := dbgen.Organization(t, db, database.Organization{})
+
+		// Create two new users (they'll be in the default org).
+		_, user1 := coderdtest.CreateAnotherUser(t, owner, first.OrganizationID)
+		_, user2 := coderdtest.CreateAnotherUser(t, owner, first.OrganizationID)
+
+		// Batch-add both to the second org.
+		// nolint:gocritic // must be an owner to add members
+		members, err := owner.PostOrganizationMembers(ctx, secondOrg.ID, codersdk.AddOrganizationMembersRequest{
+			UserIDs: []uuid.UUID{user1.ID, user2.ID},
+		})
+		require.NoError(t, err)
+		require.Len(t, members, 2)
+
+		memberIDs := make([]uuid.UUID, len(members))
+		for i, m := range members {
+			memberIDs[i] = m.UserID
+		}
+		require.ElementsMatch(t, []uuid.UUID{user1.ID, user2.ID}, memberIDs)
+	})
+
+	t.Run("AlreadyMember", func(t *testing.T) {
+		t.Parallel()
+		owner := coderdtest.New(t, nil)
+		first := coderdtest.CreateFirstUser(t, owner)
+		_, user := coderdtest.CreateAnotherUser(t, owner, first.OrganizationID)
+
+		ctx := testutil.Context(t, testutil.WaitMedium)
+
+		// user is already a member of first.OrganizationID, so this
+		// should fail.
+		// nolint:gocritic // must be an owner to add members
+		_, err := owner.PostOrganizationMembers(ctx, first.OrganizationID, codersdk.AddOrganizationMembersRequest{
+			UserIDs: []uuid.UUID{user.ID},
+		})
+		require.Error(t, err)
+		var apiErr *codersdk.Error
+		require.ErrorAs(t, err, &apiErr)
+		require.Equal(t, http.StatusBadRequest, apiErr.StatusCode())
+		require.Contains(t, apiErr.Detail, "already a member")
+	})
+
+	t.Run("UserNotFound", func(t *testing.T) {
+		t.Parallel()
+		owner := coderdtest.New(t, nil)
+		first := coderdtest.CreateFirstUser(t, owner)
+
+		ctx := testutil.Context(t, testutil.WaitMedium)
+
+		// nolint:gocritic // must be an owner to add members
+		_, err := owner.PostOrganizationMembers(ctx, first.OrganizationID, codersdk.AddOrganizationMembersRequest{
+			UserIDs: []uuid.UUID{uuid.New()},
+		})
+		require.Error(t, err)
+		var apiErr *codersdk.Error
+		require.ErrorAs(t, err, &apiErr)
+		require.Equal(t, http.StatusBadRequest, apiErr.StatusCode())
+		require.Contains(t, apiErr.Message, "not found")
+	})
+
+	t.Run("SingleUser", func(t *testing.T) {
+		t.Parallel()
+		owner, db := coderdtest.NewWithDatabase(t, nil)
+		first := coderdtest.CreateFirstUser(t, owner)
+
+		ctx := testutil.Context(t, testutil.WaitMedium)
+
+		secondOrg := dbgen.Organization(t, db, database.Organization{})
+
+		_, user := coderdtest.CreateAnotherUser(t, owner, first.OrganizationID)
+
+		// nolint:gocritic // must be an owner to add members
+		members, err := owner.PostOrganizationMembers(ctx, secondOrg.ID, codersdk.AddOrganizationMembersRequest{
+			UserIDs: []uuid.UUID{user.ID},
+		})
+		require.NoError(t, err)
+		require.Len(t, members, 1)
+		require.Equal(t, user.ID, members[0].UserID)
+	})
+
+	t.Run("AtomicRollback", func(t *testing.T) {
+		t.Parallel()
+		owner, db := coderdtest.NewWithDatabase(t, nil)
+		first := coderdtest.CreateFirstUser(t, owner)
+
+		ctx := testutil.Context(t, testutil.WaitMedium)
+
+		secondOrg := dbgen.Organization(t, db, database.Organization{})
+
+		_, user1 := coderdtest.CreateAnotherUser(t, owner, first.OrganizationID)
+		_, user2 := coderdtest.CreateAnotherUser(t, owner, first.OrganizationID)
+
+		// Pre-add user2 to the second org so the batch insert will
+		// fail on the second user.
+		// nolint:gocritic // must be an owner to add members
+		_, err := owner.PostOrganizationMembers(ctx, secondOrg.ID, codersdk.AddOrganizationMembersRequest{
+			UserIDs: []uuid.UUID{user2.ID},
+		})
+		require.NoError(t, err)
+
+		// Batch-add both: user1 (new) + user2 (already member).
+		// The entire transaction should roll back.
+		_, err = owner.PostOrganizationMembers(ctx, secondOrg.ID, codersdk.AddOrganizationMembersRequest{
+			UserIDs: []uuid.UUID{user1.ID, user2.ID},
+		})
+		require.Error(t, err)
+
+		// Verify user1 was NOT added (rollback worked).
+		allMembers, err := owner.OrganizationMembers(ctx, secondOrg.ID)
+		require.NoError(t, err)
+		for _, m := range allMembers {
+			require.NotEqual(t, user1.ID, m.UserID,
+				"user1 should not be a member after a rolled-back batch insert")
+		}
 	})
 }
 
