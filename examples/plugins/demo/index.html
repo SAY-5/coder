@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Coder Demo Plugin</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="app">
+        <header>
+            <h1>Demo Plugin</h1>
+            <span id="status" class="status status-pending">Connecting...</span>
+        </header>
+
+        <section id="context-section">
+            <h2>Plugin Context</h2>
+            <dl id="context-list">
+                <dt>Status</dt>
+                <dd>Waiting for init message...</dd>
+            </dl>
+        </section>
+
+        <section id="api-section">
+            <h2>API Test</h2>
+            <button id="api-test-btn" disabled>Fetch Build Info</button>
+            <pre id="api-result">Click button to test API access</pre>
+        </section>
+
+        <section id="port-section">
+            <h2>Port URL Request</h2>
+            <div class="input-group">
+                <input type="number" id="port-input" placeholder="Port number" value="8080" />
+                <button id="port-btn" disabled>Request Port URL</button>
+            </div>
+            <pre id="port-result">Enter a port and click to request URL</pre>
+        </section>
+
+        <section id="log-section">
+            <h2>Message Log</h2>
+            <div id="message-log"></div>
+        </section>
+    </div>
+    <script src="plugin.js"></script>
+</body>
+</html>

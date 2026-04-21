@@ -1,0 +1,188 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #1e1e2e;
+    color: #cdd6f4;
+    padding: 16px;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+#app {
+    max-width: 600px;
+    margin: 0 auto;
+}
+
+header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #313244;
+}
+
+h1 {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+h2 {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    color: #a6adc8;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.status {
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.status-pending {
+    background: #45475a;
+    color: #a6adc8;
+}
+
+.status-connected {
+    background: #1e3a2f;
+    color: #a6e3a1;
+}
+
+section {
+    margin-bottom: 16px;
+    padding: 12px;
+    background: #181825;
+    border-radius: 8px;
+    border: 1px solid #313244;
+}
+
+dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 12px;
+}
+
+dt {
+    color: #a6adc8;
+    font-weight: 500;
+}
+
+dd {
+    color: #cdd6f4;
+    word-break: break-all;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
+}
+
+button {
+    background: #585b70;
+    color: #cdd6f4;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+button:hover:not(:disabled) {
+    background: #6c7086;
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.input-group {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+input {
+    background: #1e1e2e;
+    border: 1px solid #313244;
+    color: #cdd6f4;
+    padding: 6px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    width: 120px;
+}
+
+pre {
+    background: #11111b;
+    padding: 8px;
+    border-radius: 4px;
+    overflow-x: auto;
+    font-size: 11px;
+    font-family: "JetBrains Mono", monospace;
+    color: #a6adc8;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+#message-log {
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+.log-entry {
+    padding: 4px 8px;
+    border-bottom: 1px solid #313244;
+    font-size: 11px;
+}
+
+.log-entry:last-child {
+    border-bottom: none;
+}
+
+.log-time {
+    color: #585b70;
+    font-family: "JetBrains Mono", monospace;
+}
+
+.log-dir {
+    font-weight: 600;
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 2px;
+}
+
+.log-recv .log-dir {
+    background: #1e3a2f;
+    color: #a6e3a1;
+}
+
+.log-send .log-dir {
+    background: #2a2a4a;
+    color: #89b4fa;
+}
+
+.log-info .log-dir {
+    background: #3a2a1e;
+    color: #fab387;
+}
+
+.log-type {
+    color: #cdd6f4;
+    font-weight: 500;
+    margin-left: 4px;
+}
+
+.log-data {
+    margin-top: 4px;
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
+}
