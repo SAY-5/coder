@@ -919,8 +919,25 @@ export const ConversationTimeline = memo<ConversationTimelineProps>(
 					}
 					// Hide actions on assistant messages that are not
 					// the last in a consecutive assistant chain.
-					const next = parsedMessages[msgIdx + 1];
-					const isLastInChain = !next || next.message.role === "user";
+					// Find the next visible message to determine chain
+					// boundaries. Uses deriveMessageDisplayState to match
+					// the same hide logic as ChatMessageItem, avoiding
+					// duplication and drift.
+					let nextVisible: ParsedMessageEntry | undefined;
+					for (let i = msgIdx + 1; i < parsedMessages.length; i++) {
+						const candidate = parsedMessages[i];
+						const { shouldHide } = deriveMessageDisplayState({
+							message: candidate.message,
+							parsed: candidate.parsed,
+							hideActions: false,
+						});
+						if (!shouldHide) {
+							nextVisible = candidate;
+							break;
+						}
+					}
+					const isLastInChain =
+						!nextVisible || nextVisible.message.role === "user";
 					return (
 						<ChatMessageItem
 							key={message.id}
