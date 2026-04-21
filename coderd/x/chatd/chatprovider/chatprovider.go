@@ -541,6 +541,8 @@ func NormalizeProvider(provider string) string {
 		return fantasyopenrouter.Name
 	case fantasyvercel.Name:
 		return fantasyvercel.Name
+	case echomodel.ProviderName:
+		return echomodel.ProviderName
 	default:
 		return ""
 	}

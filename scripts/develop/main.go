@@ -1290,8 +1290,10 @@ func setupEchoProvider(ctx context.Context, logger slog.Logger, _ *devConfig, cl
 	providerResp, err := client.Request(ctx, http.MethodPost,
 		"/api/experimental/chats/providers",
 		map[string]any{
-			"provider": "echo",
-			"enabled":  true,
+			"provider":                "echo",
+			"enabled":                 true,
+			"api_key":                 "echo-test-key",
+			"central_api_key_enabled": true,
 		},
 	)
 	if err != nil {
