@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,8 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/xerrors"
+
+	_ "github.com/lib/pq" // postgres driver for demo plugin setup
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/sloghuman"
@@ -492,6 +495,10 @@ func develop(ctx context.Context, logger slog.Logger, cfg *devConfig) error {
 	if err := setupEchoProvider(ctx, logger, cfg, client); err != nil {
 		logger.Warn(ctx, "echo provider setup failed, continuing", slog.Error(err))
 	}
+
+	// Background goroutine that watches for new workspace agents
+	// and upserts the demo plugin for each one.
+	go pollAndInsertDemoPlugins(ctx, logger, cfg, client)
 
 	// Serve demo plugin files for testing.
 	go func() {
@@ -1337,4 +1344,83 @@ func setupEchoProvider(ctx context.Context, logger slog.Logger, _ *devConfig, cl
 
 	logger.Info(ctx, "echo test provider configured")
 	return nil
+}
+
+// pollAndInsertDemoPlugins watches for workspace agents and
+// inserts the demo plugin for any agent that doesn't have one.
+// It reads the postgres connection from the embedded DB files
+// and polls every 10 seconds.
+func pollAndInsertDemoPlugins(ctx context.Context, logger slog.Logger, cfg *devConfig, client *codersdk.Client) {
+	// Read postgres connection info from the embedded DB.
+	pgDir := filepath.Join(cfg.configDir, "postgres")
+	portBytes, err := os.ReadFile(filepath.Join(pgDir, "port"))
+	if err != nil {
+		logger.Warn(ctx, "cannot read postgres port for plugin setup", slog.Error(err))
+		return
+	}
+	passBytes, err := os.ReadFile(filepath.Join(pgDir, "password"))
+	if err != nil {
+		logger.Warn(ctx, "cannot read postgres password for plugin setup", slog.Error(err))
+		return
+	}
+	port := strings.TrimSpace(string(portBytes))
+	pass := strings.TrimSpace(string(passBytes))
+	dsn := fmt.Sprintf("host=127.0.0.1 port=%s user=coder password=%s dbname=coder sslmode=disable", port, pass)
+
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		logger.Warn(ctx, "cannot connect to postgres for plugin setup", slog.Error(err))
+		return
+	}
+	defer db.Close()
+
+	// Determine the demo plugin URL. Use the Coder proxy URL if
+	// running inside a workspace, otherwise localhost.
+	pluginURL := "http://localhost:9876/"
+	if wsName := os.Getenv("CODER_WORKSPACE_NAME"); wsName != "" {
+		agentName := os.Getenv("CODER_WORKSPACE_AGENT_NAME")
+		ownerName := os.Getenv("CODER_WORKSPACE_OWNER_NAME")
+		if agentName != "" && ownerName != "" {
+			pluginURL = fmt.Sprintf(
+				"https://9876--%s--%s--%s.coder.com/",
+				agentName, wsName, ownerName,
+			)
+		}
+	}
+
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			inserted, err := upsertDemoPluginForAllAgents(ctx, db, pluginURL)
+			if err != nil {
+				logger.Debug(ctx, "demo plugin upsert error", slog.Error(err))
+			} else if inserted > 0 {
+				logger.Info(ctx, "demo plugin inserted for agents", slog.F("count", inserted))
+			}
+		}
+	}
+}
+
+func upsertDemoPluginForAllAgents(ctx context.Context, db *sql.DB, pluginURL string) (int, error) {
+	// Find agents that don't have the demo plugin yet.
+	query := `
+		INSERT INTO workspace_agent_plugins (id, created_at, agent_id, slug, display_name, icon, url, backend_entry)
+		SELECT gen_random_uuid(), now(), wa.id, 'demo', 'Demo Plugin', '/icon/coder.svg', $1, ''
+		FROM workspace_agents wa
+		WHERE NOT EXISTS (
+			SELECT 1 FROM workspace_agent_plugins wap
+			WHERE wap.agent_id = wa.id AND wap.slug = 'demo'
+		)
+	`
+	result, err := db.ExecContext(ctx, query, pluginURL)
+	if err != nil {
+		return 0, err
+	}
+	rows, _ := result.RowsAffected()
+	return int(rows), nil
 }
