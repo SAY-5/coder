@@ -1380,11 +1380,17 @@ func pollAndInsertDemoPlugins(ctx context.Context, logger slog.Logger, cfg *devC
 	if wsName := os.Getenv("CODER_WORKSPACE_NAME"); wsName != "" {
 		agentName := os.Getenv("CODER_WORKSPACE_AGENT_NAME")
 		ownerName := os.Getenv("CODER_WORKSPACE_OWNER_NAME")
-		if agentName != "" && ownerName != "" {
-			pluginURL = fmt.Sprintf(
-				"https://9876--%s--%s--%s.coder.com/",
-				agentName, wsName, ownerName,
-			)
+		coderURL := os.Getenv("CODER_URL")
+		if agentName != "" && ownerName != "" && coderURL != "" {
+			// Parse the Coder URL to extract the host for port
+			// forwarding. The pattern is:
+			// https://{port}--{agent}--{ws}--{owner}--apps.{host}/
+			if parsed, err := url.Parse(coderURL); err == nil {
+				pluginURL = fmt.Sprintf(
+					"https://9876--%s--%s--%s--apps.%s/",
+					agentName, wsName, ownerName, parsed.Host,
+				)
+			}
 		}
 	}
 
