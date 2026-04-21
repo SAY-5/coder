@@ -1,5 +1,6 @@
 import { AlertTriangleIcon, ClipboardPasteIcon, XIcon } from "lucide-react";
 import { type FC, useEffect, useRef } from "react";
+import { toast } from "sonner";
 import { Spinner } from "#/components/Spinner/Spinner";
 import {
 	Tooltip,
@@ -10,6 +11,7 @@ import { cn } from "#/utils/cn";
 import {
 	fetchTextAttachmentContent,
 	formatTextAttachmentPreview,
+	getTextAttachmentErrorMessage,
 } from "../utils/fetchTextAttachment";
 
 export type UploadState = {
@@ -86,10 +88,12 @@ export const AttachmentPreview: FC<{
 			if (textAttachmentLoadControllerRef.current === controller) {
 				textAttachmentLoadControllerRef.current = null;
 			}
-			if (err instanceof Error && err.name === "AbortError") {
+			const errorMessage = getTextAttachmentErrorMessage(err);
+			if (errorMessage === null) {
 				return undefined;
 			}
 			console.error("Failed to load text attachment:", err);
+			toast.error(errorMessage);
 			return undefined;
 		}
 	};

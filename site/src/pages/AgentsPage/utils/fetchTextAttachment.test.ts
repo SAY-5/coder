@@ -4,6 +4,7 @@ import {
 	FetchTextAttachmentError,
 	fetchTextAttachmentContent,
 	formatTextAttachmentPreview,
+	getTextAttachmentErrorMessage,
 } from "./fetchTextAttachment";
 
 describe("formatTextAttachmentPreview", () => {
@@ -83,5 +84,34 @@ describe("fetchTextAttachmentContent", () => {
 
 		expect(error).toBeInstanceOf(FetchTextAttachmentError);
 		expect(error).toMatchObject({ status: 503 });
+	});
+});
+
+describe("getTextAttachmentErrorMessage", () => {
+	it("suppresses abort errors", () => {
+		expect(
+			getTextAttachmentErrorMessage(new DOMException("aborted", "AbortError")),
+		).toBeNull();
+	});
+
+	it("maps permission errors to a stable message", () => {
+		expect(
+			getTextAttachmentErrorMessage(new FetchTextAttachmentError(403)),
+		).toBe("You don't have access to this attachment.");
+	});
+
+	it("maps missing attachments to a stable message", () => {
+		expect(
+			getTextAttachmentErrorMessage(new FetchTextAttachmentError(404)),
+		).toBe("This attachment is no longer available.");
+	});
+
+	it("falls back to the retry message for other failures", () => {
+		expect(
+			getTextAttachmentErrorMessage(new FetchTextAttachmentError(503)),
+		).toBe("Couldn't load preview. Select again to retry.");
+		expect(getTextAttachmentErrorMessage(new Error("boom"))).toBe(
+			"Couldn't load preview. Select again to retry.",
+		);
 	});
 });

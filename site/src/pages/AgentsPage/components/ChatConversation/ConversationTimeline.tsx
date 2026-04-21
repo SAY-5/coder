@@ -17,7 +17,6 @@ import {
 	TooltipTrigger,
 } from "#/components/Tooltip/Tooltip";
 import { cn } from "#/utils/cn";
-import { decodeInlineTextAttachment } from "../../utils/fetchTextAttachment";
 import {
 	ConversationItem,
 	Message,
@@ -30,16 +29,8 @@ import { WebSearchSources } from "../ChatElements/tools";
 import { ImageLightbox } from "../ImageLightbox";
 import { TextPreviewDialog } from "../TextPreviewDialog";
 import {
-	AttachmentPreviewFrame,
-	type FileAttachmentBlock,
-	FileCard,
-	getAttachmentHref,
-	getAttachmentName,
-	ImageAttachmentButton,
-	InlineTextAttachmentButton,
-	isTextAttachmentMediaType,
+	AttachmentBlock,
 	type PreviewTextAttachment,
-	TextAttachmentButton,
 } from "./AttachmentBlocks";
 import { deriveMessageDisplayState } from "./messageHelpers";
 import { getEditableUserMessagePayload } from "./messageParsing";
@@ -129,62 +120,6 @@ const SmoothedResponse = memo<{
 		</Response>
 	);
 });
-
-const FileBlock: FC<{
-	block: FileAttachmentBlock;
-	onImageClick?: (src: string) => void;
-	onTextFileClick?: (attachment: PreviewTextAttachment) => void;
-}> = ({ block, onImageClick, onTextFileClick }) => {
-	const href = getAttachmentHref(block);
-	const displayName = getAttachmentName(block);
-
-	if (isTextAttachmentMediaType(block.media_type)) {
-		if (block.file_id) {
-			return (
-				<TextAttachmentButton
-					fileId={block.file_id}
-					fileName={displayName}
-					frameHref={href}
-					onPreview={onTextFileClick}
-					showStatus
-				/>
-			);
-		}
-		if (block.data == null) {
-			return null;
-		}
-		return (
-			<AttachmentPreviewFrame href={href} fileName={displayName}>
-				<InlineTextAttachmentButton
-					content={decodeInlineTextAttachment(block.data)}
-					fileName={displayName}
-					onPreview={onTextFileClick}
-				/>
-			</AttachmentPreviewFrame>
-		);
-	}
-
-	if (block.media_type.startsWith("image/")) {
-		if (!href) {
-			return null;
-		}
-		return (
-			<AttachmentPreviewFrame href={href} fileName={displayName}>
-				<ImageAttachmentButton
-					src={href}
-					ariaLabel={`View ${displayName}`}
-					onClick={onImageClick}
-				/>
-			</AttachmentPreviewFrame>
-		);
-	}
-
-	if (!href) {
-		return null;
-	}
-
-	return <FileCard block={block} href={href} />;
-};
 
 // Shared block renderer used by both ChatMessageItem (historical
 // messages) and StreamingOutput (live stream). Encapsulates the
@@ -349,11 +284,13 @@ export const BlockList: FC<{
 					}
 					case "file":
 						return (
-							<FileBlock
+							<AttachmentBlock
 								key={`${keyPrefix}-file-${block.file_id ?? index}`}
 								block={block}
 								onImageClick={onImageClick}
 								onTextFileClick={onTextFileClick}
+								framePreview
+								showTextStatus
 							/>
 						);
 					case "sources":

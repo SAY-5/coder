@@ -47,6 +47,31 @@ export class FetchTextAttachmentError extends Error {
 	}
 }
 
+export function getTextAttachmentErrorMessage(error: unknown): string | null {
+	// AbortController throws a DOMException named "AbortError", which does
+	// not always inherit from Error in every host (e.g. some test DOMs),
+	// so match structurally on the name rather than on the prototype.
+	if (
+		typeof error === "object" &&
+		error !== null &&
+		"name" in error &&
+		(error as { name: unknown }).name === "AbortError"
+	) {
+		return null;
+	}
+
+	if (error instanceof FetchTextAttachmentError) {
+		if (error.status === 401 || error.status === 403) {
+			return "You don't have access to this attachment.";
+		}
+		if (error.status === 404) {
+			return "This attachment is no longer available.";
+		}
+	}
+
+	return "Couldn't load preview. Select again to retry.";
+}
+
 /**
  * Fetches the text content of a chat file attachment by its ID.
  */

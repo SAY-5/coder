@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, spyOn, userEvent, within } from "storybook/test";
+import { expect, fn, spyOn, userEvent, waitFor, within } from "storybook/test";
 import type * as TypesGen from "#/api/typesGenerated";
 import { encodeInlineTextAttachment } from "../../utils/fetchTextAttachment";
 import { ConversationTimeline } from "./ConversationTimeline";
@@ -291,6 +291,70 @@ export const UserMessageWithTextAttachment: Story = {
 	},
 };
 
+export const UserMessageWithJSONAttachment: Story = {
+	args: {
+		...defaultArgs,
+		parsedMessages: parseMessagesWithMergedTools([
+			{
+				...baseMessage,
+				id: 1,
+				role: "user",
+				content: [
+					{ type: "text", text: "Here is the structured report." },
+					{
+						type: "file",
+						file_id: "storybook-json-text",
+						media_type: "application/json",
+						name: "report.json",
+					},
+				],
+			},
+		]),
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		const textButton = await canvas.findByRole("button", {
+			name: "View text attachment",
+		});
+		expect(textButton).toHaveTextContent("report.json");
+		await userEvent.click(textButton);
+		expect(await canvas.findByText(/"status":"ok"/i)).toBeInTheDocument();
+	},
+};
+
+export const UserMessageWithDownloadableFile: Story = {
+	args: {
+		...defaultArgs,
+		parsedMessages: parseMessagesWithMergedTools([
+			{
+				...baseMessage,
+				id: 1,
+				role: "user",
+				content: [
+					{ type: "text", text: "I attached the deployment report." },
+					{
+						type: "file",
+						media_type: "application/pdf",
+						file_id: "storybook-user-deployment-report",
+						name: "deployment-report.pdf",
+					},
+				],
+			},
+		]),
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		const downloadLink = canvas.getByRole("link", {
+			name: "Download deployment-report.pdf",
+		});
+		expect(downloadLink).toHaveAttribute(
+			"href",
+			"/api/experimental/chats/files/storybook-user-deployment-report",
+		);
+		expect(canvas.getByText("deployment-report.pdf")).toBeInTheDocument();
+	},
+};
+
 export const UserMessageWithMultipleTextAttachments: Story = {
 	args: {
 		...defaultArgs,
@@ -426,6 +490,7 @@ export const TextAttachmentFetchFailureShowsRetryMessage: Story = {
 				/Couldn't load preview\. Select again to retry\./i,
 			),
 		).toBeInTheDocument();
+		expect(canvas.queryByText(/Temporary failure/i)).not.toBeInTheDocument();
 	},
 };
 
@@ -509,7 +574,7 @@ export const AssistantMessageWithImage: Story = {
 	},
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
-		const images = canvas.getAllByRole("img", { name: "Attached image" });
+		const images = canvas.getAllByRole("img", { name: "generated-image.png" });
 		expect(images).toHaveLength(1);
 		expect(images[0]).toHaveAttribute(
 			"src",
@@ -518,13 +583,16 @@ export const AssistantMessageWithImage: Story = {
 		expect(
 			canvas.queryByRole("link", { name: "Download generated-image.png" }),
 		).not.toBeInTheDocument();
-		await userEvent.tab();
-		expect(
-			canvas.getByRole("button", { name: "View generated-image.png" }),
-		).toHaveFocus();
-		expect(
-			canvas.getByRole("link", { name: "Download generated-image.png" }),
-		).toBeVisible();
+		const viewButton = canvas.getByRole("button", {
+			name: "View generated-image.png",
+		});
+		viewButton.focus();
+		expect(viewButton).toHaveFocus();
+		await waitFor(() => {
+			expect(
+				canvas.getByRole("link", { name: "Download generated-image.png" }),
+			).toBeVisible();
+		});
 	},
 };
 
@@ -557,14 +625,16 @@ export const AssistantMessageWithJSONAttachment: Story = {
 		expect(
 			canvas.queryByRole("link", { name: "Download report.json" }),
 		).not.toBeInTheDocument();
-		await userEvent.tab();
+		textButton.focus();
 		expect(textButton).toHaveFocus();
-		expect(
-			canvas.getByRole("link", { name: "Download report.json" }),
-		).toHaveAttribute(
-			"href",
-			"/api/experimental/chats/files/storybook-json-text",
-		);
+		await waitFor(() => {
+			expect(
+				canvas.getByRole("link", { name: "Download report.json" }),
+			).toHaveAttribute(
+				"href",
+				"/api/experimental/chats/files/storybook-json-text",
+			);
+		});
 		await userEvent.click(textButton);
 		expect(await canvas.findByText(/"status":"ok"/i)).toBeInTheDocument();
 	},

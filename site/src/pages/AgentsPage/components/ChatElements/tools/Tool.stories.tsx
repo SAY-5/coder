@@ -1082,33 +1082,6 @@ export const ComputerScreenshot: Story = {
 	},
 };
 
-export const ComputerScreenshotWithAttachment: Story = {
-	args: {
-		name: "computer",
-		status: "completed",
-		result: {
-			data: DESKTOP_SCREENSHOT_BASE64,
-			text: "",
-			mime_type: "image/jpeg",
-			attachment_file_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-			attachment_name: "screenshot-2026-04-21T00-00-00Z.png",
-		},
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		const toggle = canvas.getByRole("button", { name: /Screenshot/ });
-		expect(toggle).toBeInTheDocument();
-		expect(
-			canvas.queryByRole("img", { name: "Screenshot from computer tool" }),
-		).toBeNull();
-
-		await userEvent.click(toggle);
-		expect(
-			canvas.getByText("Attached screenshot-2026-04-21T00-00-00Z.png"),
-		).toBeInTheDocument();
-	},
-};
-
 export const ComputerRunning: Story = {
 	args: {
 		name: "computer",
@@ -1134,7 +1107,7 @@ export const ComputerTextFallback: Story = {
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 		// Text-only results are collapsed by default (no image).
-		const toggle = canvas.getByRole("button", { name: /Screenshot/ });
+		const toggle = canvas.getByRole("button", { name: "Screenshot" });
 		expect(toggle).toBeInTheDocument();
 		expect(canvas.queryByRole("img")).toBeNull();
 

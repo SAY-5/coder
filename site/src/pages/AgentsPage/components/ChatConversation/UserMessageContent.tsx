@@ -1,87 +1,15 @@
-import { type FC, Fragment, useState } from "react";
+import { type FC, Fragment } from "react";
 import { cn } from "#/utils/cn";
-import { decodeInlineTextAttachment } from "../../utils/fetchTextAttachment";
 import { Message, MessageContent } from "../ChatElements";
 import { FileReferenceChip } from "../ChatMessageInput/FileReferenceNode";
 import {
-	getAttachmentHref,
-	getAttachmentName,
-	ImageAttachmentButton,
-	InlineTextAttachmentButton,
+	AttachmentBlock,
 	type PreviewTextAttachment,
-	TextAttachmentButton,
 } from "./AttachmentBlocks";
 import type {
 	MessageDisplayState,
-	UserFileRenderBlock,
 	UserInlineRenderBlock,
 } from "./messageHelpers";
-
-/**
- * Inline text attachments ship with their full content embedded in the
- * message, but we still render the familiar "Pasted text" placeholder until
- * the user opens the preview so short-and-long attachments share a stable
- * visual height and the initial render doesn't leak the contents.
- */
-const InlineTextDataAttachmentButton: FC<{
-	content: string;
-	fileName?: string;
-	onPreview?: (attachment: PreviewTextAttachment) => void;
-}> = ({ content, fileName, onPreview }) => {
-	const [revealed, setRevealed] = useState(false);
-	return (
-		<InlineTextAttachmentButton
-			content={revealed ? content : "Pasted text"}
-			fileName={fileName}
-			isPlaceholder={!revealed}
-			onPreview={() => {
-				setRevealed(true);
-				onPreview?.({ content, fileName });
-			}}
-		/>
-	);
-};
-
-const FileBlock: FC<{
-	block: UserFileRenderBlock;
-	onImageClick?: (src: string) => void;
-	onTextFileClick?: (attachment: PreviewTextAttachment) => void;
-}> = ({ block, onImageClick, onTextFileClick }) => {
-	const src = getAttachmentHref(block);
-	const displayName = getAttachmentName(block);
-
-	if (block.media_type === "text/plain") {
-		if (block.file_id) {
-			return (
-				<TextAttachmentButton
-					fileId={block.file_id}
-					fileName={displayName}
-					onPreview={onTextFileClick}
-				/>
-			);
-		}
-		if (block.data != null) {
-			return (
-				<InlineTextDataAttachmentButton
-					content={decodeInlineTextAttachment(block.data)}
-					fileName={displayName}
-					onPreview={onTextFileClick}
-				/>
-			);
-		}
-	}
-	if (!block.media_type.startsWith("image/") || !src) {
-		return null;
-	}
-
-	return (
-		<ImageAttachmentButton
-			src={src}
-			ariaLabel="View image"
-			onClick={onImageClick}
-		/>
-	);
-};
 
 const renderUserInlineBlock = (block: UserInlineRenderBlock, index: number) => {
 	if (block.type === "response") {
@@ -149,7 +77,7 @@ export const UserMessageContent: FC<{
 							)}
 						>
 							{displayState.userFileBlocks.map((block, index) => (
-								<FileBlock
+								<AttachmentBlock
 									key={`user-file-${block.file_id ?? index}`}
 									block={block}
 									onImageClick={onImageClick}

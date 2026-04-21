@@ -714,7 +714,7 @@ const ComputerRenderer: FC<ToolRendererProps> = ({
 		if (!text) {
 			text = attachmentName
 				? `Attached ${attachmentName}`
-				: "Attached screenshot.";
+				: "Attached screenshot";
 		}
 	}
 

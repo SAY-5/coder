@@ -3,8 +3,10 @@ import { type FC, type ReactNode, useEffect, useRef, useState } from "react";
 import { Spinner } from "#/components/Spinner/Spinner";
 import { cn } from "#/utils/cn";
 import {
+	decodeInlineTextAttachment,
 	fetchTextAttachmentContent,
 	formatTextAttachmentPreview,
+	getTextAttachmentErrorMessage,
 } from "../../utils/fetchTextAttachment";
 import { ImageThumbnail } from "../AgentChatInput";
 import type { RenderBlock } from "./types";
@@ -14,7 +16,7 @@ export type PreviewTextAttachment = {
 	fileName?: string;
 };
 
-export type FileAttachmentBlock = Extract<RenderBlock, { type: "file" }>;
+type FileAttachmentBlock = Extract<RenderBlock, { type: "file" }>;
 
 const ATTACHMENT_EXTENSION_BY_MEDIA_TYPE: Record<string, string> = {
 	"application/json": "JSON",
@@ -32,13 +34,11 @@ const ATTACHMENT_EXTENSION_BY_MEDIA_TYPE: Record<string, string> = {
 	"text/plain": "TXT",
 };
 
-export const isTextAttachmentMediaType = (mediaType: string): boolean => {
+const isTextAttachmentMediaType = (mediaType: string): boolean => {
 	return mediaType.startsWith("text/") || mediaType === "application/json";
 };
 
-export const getAttachmentHref = (
-	block: FileAttachmentBlock,
-): string | null => {
+const getAttachmentHref = (block: FileAttachmentBlock): string | null => {
 	if (block.file_id) {
 		return `/api/experimental/chats/files/${block.file_id}`;
 	}
@@ -48,10 +48,13 @@ export const getAttachmentHref = (
 	return null;
 };
 
-export const getAttachmentName = (block: FileAttachmentBlock): string => {
+const getAttachmentName = (block: FileAttachmentBlock): string => {
 	const name = block.name?.trim();
 	if (name) {
 		return name;
+	}
+	if (block.media_type.startsWith("image/")) {
+		return "Attached image";
 	}
 	if (isTextAttachmentMediaType(block.media_type)) {
 		return "Pasted text";
@@ -94,11 +97,11 @@ const DownloadOverlay: FC<{
 		aria-label={`Download ${fileName}`}
 		className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded bg-surface-primary/80 text-content-secondary shadow-sm backdrop-blur-sm transition-opacity hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-content-link"
 	>
-		<DownloadIcon className="h-3.5 w-3.5" />
+		<DownloadIcon aria-hidden="true" className="h-3.5 w-3.5" />
 	</a>
 );
 
-export const AttachmentPreviewFrame: FC<{
+const AttachmentPreviewFrame: FC<{
 	href: string | null;
 	fileName: string;
 	children: ReactNode;
@@ -129,7 +132,7 @@ export const AttachmentPreviewFrame: FC<{
 	);
 };
 
-export const InlineTextAttachmentButton: FC<{
+const InlineTextAttachmentButton: FC<{
 	content: string;
 	fileName?: string;
 	onPreview?: (attachment: PreviewTextAttachment) => void | Promise<void>;
@@ -143,11 +146,14 @@ export const InlineTextAttachmentButton: FC<{
 			className="inline-flex h-16 max-w-sm items-center gap-2 rounded-md border-0 bg-surface-tertiary px-3 py-2 text-left transition-colors hover:bg-surface-quaternary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-content-link"
 			onClick={(event) => {
 				event.stopPropagation();
-				onPreview?.({ content, fileName });
+				void onPreview?.({ content, fileName });
 			}}
 		>
 			{icon ?? (
-				<FileTextIcon className="size-icon-sm shrink-0 text-content-secondary" />
+				<FileTextIcon
+					aria-hidden="true"
+					className="size-icon-sm shrink-0 text-content-secondary"
+				/>
 			)}
 			<span
 				className={cn(
@@ -161,7 +167,27 @@ export const InlineTextAttachmentButton: FC<{
 	);
 };
 
-export const TextAttachmentButton: FC<{
+const InlineTextDataAttachmentButton: FC<{
+	content: string;
+	fileName?: string;
+	onPreview?: (attachment: PreviewTextAttachment) => void;
+}> = ({ content, fileName, onPreview }) => {
+	const [revealed, setRevealed] = useState(false);
+
+	return (
+		<InlineTextAttachmentButton
+			content={revealed ? content : "Pasted text"}
+			fileName={fileName}
+			isPlaceholder={!revealed}
+			onPreview={() => {
+				setRevealed(true);
+				onPreview?.({ content, fileName });
+			}}
+		/>
+	);
+};
+
+const TextAttachmentButton: FC<{
 	fileId: string;
 	fileName?: string;
 	frameHref?: string | null;
@@ -197,7 +223,7 @@ export const TextAttachmentButton: FC<{
 				}
 				if (content !== null) {
 					setError(null);
-					onPreview?.({ content, fileName });
+					void onPreview?.({ content, fileName });
 					return;
 				}
 
@@ -218,11 +244,12 @@ export const TextAttachmentButton: FC<{
 						controllerRef.current = null;
 					}
 					setIsLoading(false);
-					if (error instanceof Error && error.name === "AbortError") {
+					const errorMessage = getTextAttachmentErrorMessage(error);
+					if (errorMessage === null) {
 						return;
 					}
 					console.error("Failed to load text attachment:", error);
-					setError("Couldn't load preview. Select again to retry.");
+					setError(errorMessage);
 					return;
 				}
 
@@ -231,7 +258,7 @@ export const TextAttachmentButton: FC<{
 				}
 				setIsLoading(false);
 				setContent(fetchedContent);
-				onPreview?.({ content: fetchedContent, fileName });
+				void onPreview?.({ content: fetchedContent, fileName });
 			}}
 		/>
 	);
@@ -260,7 +287,7 @@ export const TextAttachmentButton: FC<{
 						Loading attachment preview…
 					</span>
 				) : error ? (
-					<span role="alert" className="text-xs text-content-secondary">
+					<span role="alert" className="text-xs text-content-destructive">
 						{error}
 					</span>
 				) : null
@@ -269,15 +296,15 @@ export const TextAttachmentButton: FC<{
 	);
 };
 
-export const ImageAttachmentButton: FC<{
+const ImageAttachmentButton: FC<{
 	src: string;
-	ariaLabel: string;
+	displayName: string;
 	onClick?: (src: string) => void;
-}> = ({ src, ariaLabel, onClick }) => {
+}> = ({ src, displayName, onClick }) => {
 	return (
 		<button
 			type="button"
-			aria-label={ariaLabel}
+			aria-label={`View ${displayName}`}
 			className="inline-block rounded-md border-0 bg-transparent p-0"
 			onClick={(event) => {
 				event.stopPropagation();
@@ -286,14 +313,14 @@ export const ImageAttachmentButton: FC<{
 		>
 			<ImageThumbnail
 				previewUrl={src}
-				name="Attached image"
+				name={displayName}
 				className="cursor-pointer transition-opacity hover:opacity-80"
 			/>
 		</button>
 	);
 };
 
-export const FileCard: FC<{
+const FileCard: FC<{
 	block: FileAttachmentBlock;
 	href: string;
 }> = ({ block, href }) => {
@@ -304,7 +331,7 @@ export const FileCard: FC<{
 			{extension}
 		</span>
 	) : (
-		<FileIcon className="h-4 w-4 text-content-secondary" />
+		<FileIcon aria-hidden="true" className="h-4 w-4 text-content-secondary" />
 	);
 
 	return (
@@ -324,7 +351,84 @@ export const FileCard: FC<{
 				</div>
 				<div className="text-xs text-content-secondary">Download file</div>
 			</div>
-			<DownloadIcon className="h-4 w-4 shrink-0 text-content-secondary" />
+			<DownloadIcon
+				aria-hidden="true"
+				className="h-4 w-4 shrink-0 text-content-secondary"
+			/>
 		</a>
 	);
+};
+
+export const AttachmentBlock: FC<{
+	block: FileAttachmentBlock;
+	onImageClick?: (src: string) => void;
+	onTextFileClick?: (attachment: PreviewTextAttachment) => void;
+	framePreview?: boolean;
+	showTextStatus?: boolean;
+}> = ({
+	block,
+	onImageClick,
+	onTextFileClick,
+	framePreview = false,
+	showTextStatus = false,
+}) => {
+	const href = getAttachmentHref(block);
+	const displayName = getAttachmentName(block);
+
+	if (isTextAttachmentMediaType(block.media_type)) {
+		if (block.file_id) {
+			return (
+				<TextAttachmentButton
+					fileId={block.file_id}
+					fileName={displayName}
+					frameHref={framePreview ? href : undefined}
+					onPreview={onTextFileClick}
+					showStatus={showTextStatus}
+				/>
+			);
+		}
+		if (block.data == null) {
+			return null;
+		}
+		const button = (
+			<InlineTextDataAttachmentButton
+				content={decodeInlineTextAttachment(block.data)}
+				fileName={displayName}
+				onPreview={onTextFileClick}
+			/>
+		);
+		return framePreview && href ? (
+			<AttachmentPreviewFrame href={href} fileName={displayName}>
+				{button}
+			</AttachmentPreviewFrame>
+		) : (
+			button
+		);
+	}
+
+	if (block.media_type.startsWith("image/")) {
+		if (!href) {
+			return null;
+		}
+		const button = (
+			<ImageAttachmentButton
+				src={href}
+				displayName={displayName}
+				onClick={onImageClick}
+			/>
+		);
+		return framePreview ? (
+			<AttachmentPreviewFrame href={href} fileName={displayName}>
+				{button}
+			</AttachmentPreviewFrame>
+		) : (
+			button
+		);
+	}
+
+	if (!href) {
+		return null;
+	}
+
+	return <FileCard block={block} href={href} />;
 };
