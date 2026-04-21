@@ -23,12 +23,6 @@ import (
 	"github.com/coder/coder/v2/codersdk"
 )
 
-// errDuplicateMember is returned from the batch insert transaction
-// when a user is already a member of the organization, allowing
-// the handler to distinguish expected constraint violations from
-// unexpected database errors.
-var errDuplicateMember = xerrors.New("duplicate member")
-
 // @Summary Add organization member (deprecated)
 // @ID add-organization-member
 // @Security CoderSessionToken
@@ -127,16 +121,16 @@ func (api *API) postOrganizationMembers(rw http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// auditMembers and auditUsers are populated after the transaction
-	// succeeds and read by the deferred audit closure once the final
-	// response status is known. On early-return error paths the slices
-	// stay nil, so no audit events are emitted — matching the
-	// single-member endpoint where commitAudit skips when both Old
-	// and New have a nil ResourceID.
+	// auditMembers is populated after the transaction succeeds and
+	// read by the deferred audit closure once the final response
+	// status is known. usersByID maps each user ID to its database
+	// row so we can look up usernames for audit entries. On
+	// early-return error paths the slice stays nil, so no audit
+	// events are emitted.
 	var auditMembers []database.OrganizationMember
-	var auditUsers []database.User
+	var usersByID map[uuid.UUID]database.User
 	defer func() {
-		for i, member := range auditMembers {
+		for _, member := range auditMembers {
 			audit.BackgroundAudit(ctx, &audit.BackgroundAuditParams[database.AuditableOrganizationMember]{
 				Audit:          *auditor,
 				Log:            api.Logger,
@@ -147,81 +141,104 @@ func (api *API) postOrganizationMembers(rw http.ResponseWriter, r *http.Request)
 				IP:             r.RemoteAddr,
 				Status:         sw.Status,
 				Old:            database.AuditableOrganizationMember{},
-				New:            member.Auditable(auditUsers[i].Username),
+				New:            member.Auditable(usersByID[member.UserID].Username),
 			})
 		}
 	}()
 
-	// Resolve all users up-front so we can validate before inserting.
-	// Use the request context (not AsSystemRestricted) so that dbauthz
-	// enforces the caller has read permission on each target user,
-	// matching the authz behavior of the single-member endpoint which
-	// runs through ExtractUserParam.
-	users := make([]database.User, 0, len(req.UserIDs))
+	// Resolve all users in a single query. The request context
+	// (not AsSystemRestricted) is used so dbauthz enforces read
+	// permission on each target user.
+	users, err := api.Database.GetUsersByIDs(ctx, req.UserIDs)
+	if err != nil {
+		httpapi.InternalServerError(rw, err)
+		return
+	}
+
+	usersByID = make(map[uuid.UUID]database.User, len(users))
+	for _, u := range users {
+		usersByID[u.ID] = u
+	}
+
+	// Check that every requested user was found.
+	var missing []uuid.UUID
 	for _, uid := range req.UserIDs {
-		user, err := api.Database.GetUserByID(ctx, uid)
-		if httpapi.Is404Error(err) {
-			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
-				Message: fmt.Sprintf("User %q not found.", uid),
-			})
+		if _, ok := usersByID[uid]; !ok {
+			missing = append(missing, uid)
+		}
+	}
+	if len(missing) > 0 {
+		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
+			Message: fmt.Sprintf("Users not found: %v", missing),
+		})
+		return
+	}
+
+	// Validate OIDC org-sync constraints for all users before
+	// starting the transaction.
+	for _, user := range users {
+		if !api.manualOrganizationMembership(ctx, rw, user) {
 			return
 		}
+	}
+
+	// Filter out users who are already members of this
+	// organization so we never hit a unique-violation inside the
+	// transaction. This lets callers add a group of users without
+	// caring which ones are already present.
+	existingRows, err := api.Database.OrganizationMembers(ctx, database.OrganizationMembersParams{
+		OrganizationID: organization.ID,
+		UserID:         uuid.Nil,
+		IncludeSystem:  false,
+		GithubUserID:   0,
+	})
+	if err != nil {
+		httpapi.InternalServerError(rw, err)
+		return
+	}
+	existingSet := make(map[uuid.UUID]struct{}, len(existingRows))
+	for _, row := range existingRows {
+		existingSet[row.OrganizationMember.UserID] = struct{}{}
+	}
+
+	newUsers := make([]database.User, 0, len(users))
+	for _, u := range users {
+		if _, exists := existingSet[u.ID]; !exists {
+			newUsers = append(newUsers, u)
+		}
+	}
+
+	var allMembers []database.OrganizationMember
+	if len(newUsers) > 0 {
+		err = api.Database.InTx(func(tx database.Store) error {
+			for _, user := range newUsers {
+				member, err := tx.InsertOrganizationMember(ctx, database.InsertOrganizationMemberParams{
+					OrganizationID: organization.ID,
+					UserID:         user.ID,
+					CreatedAt:      dbtime.Now(),
+					UpdatedAt:      dbtime.Now(),
+					Roles:          []string{},
+				})
+				if err != nil {
+					return xerrors.Errorf("insert member %v: %w", user.ID, err)
+				}
+				allMembers = append(allMembers, member)
+			}
+			return nil
+		}, nil)
 		if err != nil {
 			httpapi.InternalServerError(rw, err)
 			return
 		}
-		if !api.manualOrganizationMembership(ctx, rw, user) {
-			return
-		}
-		users = append(users, user)
 	}
 
-	var allMembers []database.OrganizationMember
-	err := api.Database.InTx(func(tx database.Store) error {
-		for _, user := range users {
-			member, err := tx.InsertOrganizationMember(ctx, database.InsertOrganizationMemberParams{
-				OrganizationID: organization.ID,
-				UserID:         user.ID,
-				CreatedAt:      dbtime.Now(),
-				UpdatedAt:      dbtime.Now(),
-				Roles:          []string{},
-			})
-			if database.IsUniqueViolation(err, database.UniqueOrganizationMembersPkey) {
-				return xerrors.Errorf("user %q is already a member of %q: %w",
-					user.Username, organization.DisplayName, errDuplicateMember)
-			}
-			if err != nil {
-				return xerrors.Errorf("insert member %q: %w", user.Username, err)
-			}
-			allMembers = append(allMembers, member)
-		}
-		return nil
-	}, nil)
-	if err != nil {
-		if xerrors.Is(err, errDuplicateMember) {
-			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
-				Message: "Failed to add members.",
-				Detail:  err.Error(),
-			})
-			return
-		}
-		httpapi.InternalServerError(rw, err)
-		return
-	}
-
-	// Populate the audit slices so the deferred closure emits
+	// Populate the audit slice so the deferred closure emits
 	// events with the real response status code.
 	auditMembers = allMembers
-	auditUsers = users
 
 	resp, err := convertOrganizationMembers(ctx, api.Database, allMembers)
 	if err != nil {
 		httpapi.InternalServerError(rw, err)
-		return
-	}
-
-	if len(resp) == 0 {
-		httpapi.InternalServerError(rw, xerrors.Errorf("expected members in response"))
 		return
 	}
 

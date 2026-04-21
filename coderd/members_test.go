@@ -92,17 +92,15 @@ func TestAddMembers(t *testing.T) {
 
 		ctx := testutil.Context(t, testutil.WaitMedium)
 
-		// user is already a member of first.OrganizationID, so this
-		// should fail.
+		// user is already a member of first.OrganizationID.
+		// The endpoint should silently skip duplicates and return
+		// an empty list (no new members added).
 		// nolint:gocritic // must be an owner to add members
-		_, err := owner.PostOrganizationMembers(ctx, first.OrganizationID, codersdk.AddOrganizationMembersRequest{
+		members, err := owner.PostOrganizationMembers(ctx, first.OrganizationID, codersdk.AddOrganizationMembersRequest{
 			UserIDs: []uuid.UUID{user.ID},
 		})
-		require.Error(t, err)
-		var apiErr *codersdk.Error
-		require.ErrorAs(t, err, &apiErr)
-		require.Equal(t, http.StatusBadRequest, apiErr.StatusCode())
-		require.Contains(t, apiErr.Detail, "already a member")
+		require.NoError(t, err)
+		require.Empty(t, members, "already-member should be skipped, not inserted")
 	})
 
 	t.Run("UserNotFound", func(t *testing.T) {
@@ -143,7 +141,7 @@ func TestAddMembers(t *testing.T) {
 		require.Equal(t, user.ID, members[0].UserID)
 	})
 
-	t.Run("AtomicRollback", func(t *testing.T) {
+	t.Run("SkipsDuplicates", func(t *testing.T) {
 		t.Parallel()
 		owner, db := coderdtest.NewWithDatabase(t, nil)
 		first := coderdtest.CreateFirstUser(t, owner)
@@ -155,8 +153,7 @@ func TestAddMembers(t *testing.T) {
 		_, user1 := coderdtest.CreateAnotherUser(t, owner, first.OrganizationID)
 		_, user2 := coderdtest.CreateAnotherUser(t, owner, first.OrganizationID)
 
-		// Pre-add user2 to the second org so the batch insert will
-		// fail on the second user.
+		// Pre-add user2 to the second org.
 		// nolint:gocritic // must be an owner to add members
 		_, err := owner.PostOrganizationMembers(ctx, secondOrg.ID, codersdk.AddOrganizationMembersRequest{
 			UserIDs: []uuid.UUID{user2.ID},
@@ -164,19 +161,23 @@ func TestAddMembers(t *testing.T) {
 		require.NoError(t, err)
 
 		// Batch-add both: user1 (new) + user2 (already member).
-		// The entire transaction should roll back.
-		_, err = owner.PostOrganizationMembers(ctx, secondOrg.ID, codersdk.AddOrganizationMembersRequest{
+		// user2 should be silently skipped; only user1 is returned.
+		members, err := owner.PostOrganizationMembers(ctx, secondOrg.ID, codersdk.AddOrganizationMembersRequest{
 			UserIDs: []uuid.UUID{user1.ID, user2.ID},
 		})
-		require.Error(t, err)
+		require.NoError(t, err)
+		require.Len(t, members, 1)
+		require.Equal(t, user1.ID, members[0].UserID)
 
-		// Verify user1 was NOT added (rollback worked).
+		// Verify both users are now members.
 		allMembers, err := owner.OrganizationMembers(ctx, secondOrg.ID)
 		require.NoError(t, err)
-		for _, m := range allMembers {
-			require.NotEqual(t, user1.ID, m.UserID,
-				"user1 should not be a member after a rolled-back batch insert")
+		ids := make([]uuid.UUID, len(allMembers))
+		for i, m := range allMembers {
+			ids[i] = m.UserID
 		}
+		require.Contains(t, ids, user1.ID)
+		require.Contains(t, ids, user2.ID)
 	})
 }
 
