@@ -1292,7 +1292,7 @@ func setupEchoProvider(ctx context.Context, logger slog.Logger, _ *devConfig, cl
 		map[string]any{
 			"provider":                "echo",
 			"enabled":                 true,
-			"api_key":                 "echo-test-key",
+			"api_key":                 "echo-no-key-needed",
 			"central_api_key_enabled": true,
 		},
 	)
