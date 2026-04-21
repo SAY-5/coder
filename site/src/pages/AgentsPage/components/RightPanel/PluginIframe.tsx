@@ -65,6 +65,14 @@ export const PluginIframe: FC<PluginIframeProps> = ({
 		initSentRef.current = true;
 	}, [token, context, plugin.slug]);
 
+	// Retry sending init when token becomes available after
+	// iframe has already loaded (token mint is async).
+	useEffect(() => {
+		if (token && !initSentRef.current) {
+			sendInit();
+		}
+	}, [token, sendInit]);
+
 	// Listen for messages from the plugin iframe.
 	useEffect(() => {
 		const handler = (event: MessageEvent) => {
